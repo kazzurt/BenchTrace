@@ -1,0 +1,10 @@
+Gauge: COM11 • 3927403 • Already streaming -0.10 N. Start run verifies mode, unit and polarity before saving.   Panel: COM12 • 4194239 • -02.279 in
+PASS  Two valid device probes
+Saved  •  Test 2026-12-18 092818.567
+C:\Users\Kurtz\Documents\ChatGPT\CDI\BenchTrace\Source and tests\Verification\Test 2026-12-18 092818.567
+PASS  Simultaneous acquisition
+1936 force, 247 travel, 1936 aligned in 7.5588 s
+PASS  Time alignment and raw file replay
+After recording: COM11 • 3927403 • V2.2.3;N;CUR;FLTC3;FLTP9;AOUT250;AOFF5;FULL;IPOL0;OPOL0;B3   Panel: COM12 • 4194239 • -02.279 in
+PASS  Both connections ready after recording
+Initial and final LIST match: True

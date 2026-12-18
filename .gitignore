@@ -1,0 +1,13 @@
+# Recordings and exported test data stay on the computer that made them.
+/Recordings/
+/Example export/
+
+# The test program is built by Build.ps1.
+/Source and tests/BenchChecks.exe
+
+# Test evidence stays with the project on the development PC. The written records
+# and the 3.0 pictures are published. Run folders, workbooks and the copies of
+# earlier versions are not.
+/Source and tests/Verification/*
+!/Source and tests/Verification/*.txt
+!/Source and tests/Verification/BenchTrace 3.0 screens/

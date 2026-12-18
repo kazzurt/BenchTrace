@@ -1,0 +1,97 @@
+﻿BenchTrace 3.0.0 build and simulated test record
+Run: 2026-12-18 11:04 local, Build.ps1 on simulated instruments (no hardware access)
+BenchTrace.exe SHA-256: C99A875618390E324B9DDF82A41DD196EDDCA3D09B0C595E02D6CBF7BDCBE16B
+BenchTrace Setup.exe SHA-256: E0EEAE7368BFD05B8B822EFA952803E2FB54314B9AAA36E80AC1B127ED1FFA52
+After the build: BenchTrace.exe started, stayed responsive, deferred a second copy and closed normally (exit code 0).
+Setup /quiet /nodesktop installed the program, Start menu shortcut and uninstall entry; --uninstall /quiet removed them and kept a Recordings folder placed beside the program.
+
+PASS  Mixed gauge and controller frames, signed fixed-width travel only
+PASS  Speed conversion and delay
+PASS  Initial drop precedes larger peak
+PASS  Signed tension and compression
+PASS  Ordinary unloading with reload rule
+PASS  Terminal drop when reload rule off
+PASS  Direction filter
+PASS  Linear interpolation and zero origin
+PASS  Mark-10 inch reply
+PASS  No extrapolation, long gaps or high latency
+PASS  Force gap resets detection
+PASS  Off-screen layout Layout recording
+PASS  Decimal time range
+PASS  Time zoom
+PASS  Off-screen layout Layout smallest window, held view with the mean
+PASS  Off-screen layout Layout calculated travel at 150 percent
+PASS  Off-screen layout Layout nothing connected
+PASS  Selected CSV fields, split, candidate and calculated distance
+PASS  Specimen ID as a folder name
+PASS  Identity and analysis settings are on disk from the start of a run, and an unfinished run is listed
+PASS  Next specimen ID
+PASS  Raw force and controller round trip
+PASS  Specimen, operator, notes and start time round trip
+PASS  All data fields
+PASS  The typed table matches Measurements.csv in all 33,306 cells
+PASS  An interrupted run is found even after its first table was written, and a finished one is not
+PASS  Tables rebuilt from cut-off raw logs, less only the half-written line
+PASS  A table open in another program is named and left intact, and the other files are still written
+PASS  The next save succeeds and the earlier problem is not carried forward
+PASS  Settings are remembered between sessions
+Synthetic export directory: C:\Users\Kurtz\Documents\ChatGPT\CDI\BenchTrace\Source and tests\Verification\Synthetic export 2026-12-18 110316
+PASS  The report plots measured travel when there is some, and time when there is none
+PASS  Report saved as a PDF through the Windows PDF printer (83 KB)
+PASS  Travel fixture has a first drop, compression and tension
+PASS  Travel and first drop.xlsx: all 15 parts are well-formed XML
+PASS  Travel and first drop.xlsx: sheets Summary, Plot data, Data
+PASS  Travel and first drop.xlsx: every part has a content type and every relationship target exists
+PASS  Travel and first drop.xlsx: creator and title properties
+PASS  Travel and first drop.xlsx: 1281 data rows in 1 sheet(s), headers as Table.Title
+PASS  Travel and first drop.xlsx: 52 cells in 4 rows equal Table exactly
+PASS  Travel and first drop.xlsx: Plot data holds the 1281 chart vertices
+PASS  Travel and first drop.xlsx: 2 chart(s) read 'Plot data'!$B$3:$B$1283
+PASS  Title is the specimen ID
+PASS  Notes with <, &, quotes and a line break survive
+PASS  Control character and literal _x0041_ survive
+PASS  Started as text
+PASS  Peak compression row equals the run
+PASS  Sign note under the results
+PASS  Force vs time and force vs displacement
+PASS  Force only.xlsx: all 14 parts are well-formed XML
+PASS  Force only.xlsx: sheets Summary, Plot data, Data
+PASS  Force only.xlsx: every part has a content type and every relationship target exists
+PASS  Force only.xlsx: creator and title properties
+PASS  Force only.xlsx: 1281 data rows in 1 sheet(s), headers as Table.Title
+PASS  Force only.xlsx: 36 cells in 3 rows equal Table exactly
+PASS  Force only.xlsx: Plot data holds the 1281 chart vertices
+PASS  Force only.xlsx: 1 chart(s) read 'Plot data'!$B$3:$B$1283
+PASS  No specimen: default title, blank start
+PASS  Force-only details
+PASS  Not detected rows
+PASS  Force-only run has one chart
+PASS  Calculated travel.xlsx: all 15 parts are well-formed XML
+PASS  Calculated travel.xlsx: sheets Summary, Plot data, Data
+PASS  Calculated travel.xlsx: every part has a content type and every relationship target exists
+PASS  Calculated travel.xlsx: creator and title properties
+PASS  Calculated travel.xlsx: 1281 data rows in 1 sheet(s), headers as Table.Title
+PASS  Calculated travel.xlsx: 48 cells in 4 rows equal Table exactly
+PASS  Calculated travel.xlsx: Plot data holds the 1281 chart vertices
+PASS  Calculated travel.xlsx: 2 chart(s) read 'Plot data'!$B$3:$B$1283
+PASS  Force vs calculated travel
+PASS  Split data sheets.xlsx: all 17 parts are well-formed XML
+PASS  Split data sheets.xlsx: sheets Summary, Plot data, Data, Data 2, Data 3
+PASS  Split data sheets.xlsx: every part has a content type and every relationship target exists
+PASS  Split data sheets.xlsx: creator and title properties
+PASS  Split data sheets.xlsx: 1281 data rows in 3 sheet(s), headers as Table.Title
+PASS  Split data sheets.xlsx: 156 cells in 6 rows equal Table exactly
+PASS  Split data sheets.xlsx: Plot data holds the 1281 chart vertices
+PASS  Split data sheets.xlsx: 2 chart(s) read 'Plot data'!$B$3:$B$1283
+PASS  Header repeated on Data 2
+PASS  Serial number stored as text
+PASS  Existing workbook replaced
+PASS  Open workbook refused and left unchanged
+PASS  No temporary files left
+PASS  Attached to existing automatic output without stopping it at idle
+PASS  Simulated hotplug, dual ports, travel outage and recovery, read-only panel, gauge rate restoration, replay. 140 aligned out of 299.
+PASS  Device removal indicators
+PASS  A complete run from the window: named folder, raw logs, tables, workbook, report, next specimen ID
+PASS  A fault brought the window down during a run: the recording continued without a gap, the window reopened, the run was saved and the fault was logged
+PASS  5 dialogs open with their controls, and the speed unit is remembered
+PASS  10 menu open and close cycles without a disposal fault, including click-away, focus change and keyboard

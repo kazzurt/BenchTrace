@@ -1,0 +1,33 @@
+PASS  Speed conversion and delay
+PASS  Initial drop precedes larger peak
+PASS  Signed tension and compression
+PASS  Ordinary unloading with reload rule
+PASS  Terminal drop when reload rule off
+PASS  Direction filter
+PASS  Linear interpolation and zero origin
+PASS  Mark-10 inch reply
+PASS  No extrapolation, long gaps or high latency
+PASS  Force gap resets detection
+PASS  Off-screen layout Illustrative force versus travel
+PASS  Decimal time range
+PASS  Time zoom
+PASS  Off-screen layout Compact view
+PASS  Off-screen layout Calculated distance
+PASS  Off-screen layout Offline
+PASS  Selected CSV fields, split, candidate and calculated distance
+PASS  Raw force and controller round trip
+PASS  All data fields
+Synthetic export directory: C:\Users\Kurtz\Documents\ChatGPT\CDI\BenchTrace\Source and tests\Verification\Synthetic export 2026-12-18 084204.226
+PASS  Off-screen setup and field controls
+PASS  Simulated hotplug, dual ports, travel outage and recovery, read-only panel, gauge rate restoration, replay. 113 aligned out of 226.
+PASS  Device removal indicators
+PASS  Legacy force-only record keeps distance blank
+PASS  Full view preserves extrema
+M5-50_3927403_20261217_170933_895.csv: 72206 samples, 1 gaps. Min -0.15, max 2.65, loaded in 0.20 s.
+PASS  Off-screen layout Earlier gauge run
+PASS  Run export row count
+Earlier run export: C:\Users\Kurtz\Documents\ChatGPT\CDI\BenchTrace\Source and tests\Verification\Earlier run export 2026-12-18 084213.131
+PASS  Legacy force-only record keeps distance blank
+PASS  Full view preserves extrema
+M5-50_3927403_20261217_175104_075.csv: 2016667 samples, 16 gaps. Min -2.8, max 29.4, loaded in 5.85 s.
+Verified example moved to C:\Users\Kurtz\Documents\ChatGPT\CDI\BenchTrace\Example export. Python CSV comparison matched all 72,206 sample numbers, UTC timestamps, elapsed times and force readings to the original. Measured and calculated travel fields were blank.

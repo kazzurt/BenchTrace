@@ -1,0 +1,57 @@
+BenchTrace 3.0.0 live instrument check
+18 December 2026, 12:50 to 12:53 local time, on the development PC (Windows 11 Home)
+
+Instruments as Windows listed them before the check
+  Mark-10 USB Device (COM11)   USB\VID_10C4&PID_83AA\3927403   M5-50 force gauge
+  Mark-10 USB Device (COM12)   USB\VID_10C4&PID_83AA\4194239   stand control panel
+  No BenchTrace or BenchChecks process was running.
+
+Programs
+  BenchChecks.exe   built 11:03   SHA-256 8B1B3067C00F08772D60B289F19CEA373B0D6FF247745EB401E8841CB4BBA06A
+  BenchTrace.exe    built 11:03   SHA-256 C99A875618390E324B9DDF82A41DD196EDDCA3D09B0C595E02D6CBF7BDCBE16B
+  The sources were not changed between the 11:03 build and this check.
+
+What the check sends
+  Gauge: RM, RS, LIST, ?C, AOUT250 to start the stream, AOUT0 to stop it, then the earlier rate again.
+  Control panel: the lowercase travel query "x" only.
+  No motion command is sent to the stand.
+
+1. BenchChecks.exe --live   (12:50:41 to 12:50:54, exit code 0)
+
+Gauge: COM11  3927403  V2.2.3;N;CUR;FLTC3;FLTP9;AOUT250;AOFF5;FULL;IPOL0;OPOL0;B3   Panel: COM12  4194239  -02.279 in
+PASS  Two valid device probes
+Saved Hardware check 2026-12-18 125042
+C:\Users\Kurtz\Documents\ChatGPT\CDI\BenchTrace\Source and tests\Verification\Hardware check 2026-12-18 125042
+PASS  Simultaneous acquisition
+1934 force, 232 travel, 1934 aligned in 7.5507 s
+PASS  Time alignment and raw file replay
+PASS  Workbook and report written for the hardware run
+After recording: COM11  3927403  V2.2.3;N;CUR;FLTC3;FLTP9;AOUT250;AOFF5;FULL;IPOL0;OPOL0;B3   Panel: COM12  4194239  -02.279 in
+PASS  Both connections ready after recording
+
+  Read from the files of that run:
+  - 1,934 force readings in 7.5507 s is 256 readings per second. No gap over 50 ms.
+  - 232 travel readings, about 31 per second. Every force reading had a travel reading beside it.
+  - Force was -0.05 N throughout and the crosshead did not move (-57.887 mm), as expected for idle instruments.
+  - All twelve files were written, with "Not written: nothing" in Analysis.txt.
+  - The report PDF has one page. It was rendered and read: title, plot, results, run details and gauge settings are correct.
+  - The gauge reported AOUT250 before and after, so its stored output rate is as it was. Every earlier
+    record from today also shows AOUT250.
+  - The gauge reported battery state B3 (minimum) again, with the USB cable connected.
+
+2. BenchTrace.exe started with both instruments attached   (about 12:52)
+
+  The program was started, shown without taking the keyboard, left for 7 seconds, captured and closed.
+  - Window found, title "BenchTrace", responding.
+  - State plate READY. Gauge COM11 and Travel COM12 both ticked.
+  - Live force -0.05 N, position -57.887 mm.
+  - The notice for the interrupted run "Test 2026-12-18 093305.704" was offered. Nothing was selected.
+  - Closed normally, exit code 0. The Recordings folder was unchanged. Both ports were free afterwards.
+  - Capture: BenchTrace 3.0 screens\Window ready on the instruments.png
+
+Not covered by this check
+  - A run started from the window's own Start button on the instruments.
+  - Loading the gauge or moving the crosshead, so travel accuracy and synchronisation during motion.
+  - Pulling a USB cable during a run.
+  - A long recording.
+  - Installing on the lab computer.
