@@ -11,7 +11,8 @@ The project is published at [github.com/kazzurt/BenchTrace](https://github.com/k
 - Published: the source, `Build.ps1`, these notes, the documents at the top level, the two built programs, the written records (`.txt`) in `Verification` and `Verification/BenchTrace 3.0 screens`.
 - Kept on the development PC only, by `.gitignore`: `Recordings`, `Example export`, `BenchChecks.exe`, and in `Verification` the run folders, the workbooks and the copies of versions 2.0 and 2.1. Links in these notes to those folders do not work on GitHub.
 - `.gitattributes` turns off line-ending conversion, so a clone holds the same bytes as the development PC. The two programs in the repository are the builds whose hashes are in the build record.
-- Building replaces the two programs with a new compile, which Git then shows as changed. Commit them together with the source they were built from and a new build record.
+- Building replaces the two programs with a new compile, which Git then shows as changed. The tests rewrite five files in `Verification/BenchTrace 3.0 screens` as well. Commit the programs together with the source they were built from and a new build record.
+- Checked on 18 December 2026 after the first push: a clone made with the README's command held 51 files, each identical to the development copy, and the two programs matched the hashes in the build record. In that clone `Build.ps1 -TestOnly` passed all 89 checks in 25 seconds and `Build.ps1 -NoTests` built both programs. Installing from a clone on another computer has not been tried.
 
 ### Build
 

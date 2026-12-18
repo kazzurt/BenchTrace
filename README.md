@@ -85,6 +85,12 @@ git -C "$env:PUBLIC\Documents\BenchTrace source" pull
 
 Close BenchTrace, then run `BenchTrace Setup.exe` again as in step 5. The button now reads Update. Recordings and settings are kept.
 
+If Git answers that local changes would be overwritten, the tests or a build have been run in that folder. They rewrite the programs and the pictures. Put the files back as downloaded, then pull again:
+
+```powershell
+git -C "$env:PUBLIC\Documents\BenchTrace source" restore .
+```
+
 ## Remove
 
 Windows Settings, Apps, Installed apps, BenchTrace, Uninstall. Recordings and settings are kept.
