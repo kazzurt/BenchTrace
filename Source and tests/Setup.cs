@@ -8,8 +8,8 @@ using System.Windows.Forms;
 [assembly:AssemblyTitle("BenchTrace Setup")]
 [assembly:AssemblyDescription("Installs BenchTrace for the current Windows user")]
 [assembly:AssemblyProduct("BenchTrace")]
-[assembly:AssemblyVersion("3.0.0.0")]
-[assembly:AssemblyFileVersion("3.0.0.0")]
+[assembly:AssemblyVersion("3.1.0.0")]
+[assembly:AssemblyFileVersion("3.1.0.0")]
 
 namespace BenchTrace {
     // BenchTrace Setup.exe carries BenchTrace.exe inside it and installs it for the person

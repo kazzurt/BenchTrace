@@ -33,7 +33,7 @@ namespace BenchTrace {
                 motion.WriteLine("panel_elapsed_s,received_utc,position_mm,round_trip_ms,panel_raw");
                 motion.Flush();
                 File.WriteAllLines(Path.Combine(r.Dir,"Instruments.txt"),new[]{"Model="+r.Model,"Gauge="+r.GaugeSerial,"Setup="+r.Setup,
-                    "Panel="+Devices.PanelId,"Timing=PC monotonic time relative to first force reading. Travel times use request midpoints."});
+                    "Panel="+r.PanelSerial,"Timing=PC monotonic time relative to first force reading. Travel times use request midpoints."});
                 // Written at the start, so a run that is cut off keeps its identity and its analysis settings.
                 Files.WriteInfo(r,r.Dir);
                 Files.WriteSettings(r.Opt,r.Dir);
@@ -221,7 +221,7 @@ namespace BenchTrace {
                 bool old=header=="sample,elapsed_s,received_utc,force,unit,raw";
                 if(!old && header!="sample,elapsed_s,received_utc,force_N,gauge_unit,gauge_raw")
                     throw new FormatException("Choose Raw force.csv from a test folder or an original Force Trace CSV.");
-                if(old && Path.GetFileName(path).StartsWith("M5-50_3927403_")) {r.Model="M5-50";r.GaugeSerial=Devices.ForceId;}
+                if(old && Path.GetFileName(path).StartsWith("M5-50_3927403_")) {r.Model="M5-50";r.GaugeSerial="3927403";}
                 while((line=f.ReadLine())!=null) {
                     if(line.Length==0)continue;
                     bool last=f.Peek()<0;

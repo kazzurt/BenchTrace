@@ -18,7 +18,7 @@ Engineers and technicians who run force tests on a Mark-10 test stand in the lab
 
 ## Product Purpose
 
-BenchTrace records force from the Mark-10 M5-50 gauge and crosshead travel from the stand's digital control panel against one clock. It shows force against travel or time while the test runs, reports peak compression, peak tension and a first-drop candidate, and saves every run in files the team can open in Excel. Success is a run that is saved completely, named for its specimen, and readable by someone who was not at the bench.
+BenchTrace records force from a Mark-10 force gauge and crosshead travel from the stand's digital control panel against one clock. It shows force against travel or time while the test runs, reports peak compression, peak tension and a first-drop candidate, and saves every run in files the team can open in Excel. Success is a run that is saved completely, named for its specimen, and readable by someone who was not at the bench.
 
 A coworker's four requirements started it:
 
@@ -37,7 +37,7 @@ A lab bench PC running Windows 11 Pro, with the gauge and the control panel each
 
 ## Capabilities and Constraints
 
-- Gauge M5-50 serial 3927403 and control panel USB serial 4194239, found by USB identity. Both at 115200 baud.
+- Mark-10 gauges and the stand's control panel are found by the serial number in their USB identity and used only in the role a person gave them. A new installation knows gauge M5-50 serial 3927403 and control panel 4194239. Both at 115200 baud. Only the M5-50 has been connected.
 - Force at about 256 readings per second. Travel polled about 40 times per second and interpolated to each force reading.
 - Compression is positive, tension negative.
 - Raw logs are written during the run. Tables are written when the run stops.

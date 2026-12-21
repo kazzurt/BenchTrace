@@ -9,19 +9,40 @@ using System.Windows.Forms;
 namespace BenchTrace {
     // Test-only ports. These types are excluded from the desktop executable.
     sealed class VirtualRig {
+        // One simulated Mark-10 USB device. Kind 0 is a gauge and 1 a stand's control panel. The
+        // others are neither and take whatever is written to them: 2 answers every command with
+        // a line that is no model, and 3 sends force readings without being asked.
+        public sealed class Unit {
+            public string Usb="",Port="",Model="",Serial="";
+            public int Kind,Writes;
+            public volatile bool Plugged;
+            public volatile string Sent="",Last="";
+        }
+        public readonly List<Unit> Units=new List<Unit>();
+        public Unit Add(string usb,int kind,string model="") {
+            var u=new Unit{Usb=usb,Kind=kind,Model=model,Serial=usb};
+            lock(Units){u.Port="SIM"+(Units.Count+1);Units.Add(u);}
+            return u;
+        }
+        // The gauge and the control panel a new installation knows.
+        public VirtualRig(){Add(Roster.FirstGauge,0,Roster.FirstModel);Add(Roster.FirstPanel,1);}
+        public bool Available {get{return Units[0].Plugged&&Units[1].Plugged;}set{Units[0].Plugged=value;Units[1].Plugged=value;}}
         public volatile int Rate=125;
-        public volatile bool Available,Interrupt,Unsafe,AutoOutput=true,Profile;
+        public volatile bool Interrupt,Unsafe,AutoOutput=true,Profile;
         public volatile int Replies;
         public double Zero; // when the scripted test piece starts loading
         public Dictionary<string,string> List() {
             var ports=new Dictionary<string,string>();
-            if(Available) {
-                ports.Add(@"USB\VID_10C4&PID_83AA\3927403","SIM1");
-                ports.Add(@"USB\VID_10C4&PID_83AA\4194239","SIM2");
-            }
+            lock(Units)foreach(Unit u in Units)if(u.Plugged)ports.Add(@"USB\VID_10C4&PID_83AA\"+u.Usb,u.Port);
             return ports;
         }
-        public IWire Connect(Link link,string id){return new Emulation(this,id==Devices.PanelId);}
+        // As the real ports do: the device must still be there, on the port its serial number was found on.
+        public IWire Connect(Link link,string id) {
+            Unit unit=null;
+            lock(Units)foreach(Unit u in Units)if(u.Usb==id)unit=u;
+            if(unit==null||!unit.Plugged||link.Port!=unit.Port||link.MatchId!=id)throw new IOException("Device disconnected.");
+            return new Emulation(this,unit);
+        }
         // A scripted specimen: load, a first drop, renewed loading to a higher peak, release.
         public static double Force(double t) {
             double y=t<.3?0:t<1.75?(t-.3)*8:t<1.87?11.6-(t-1.75)*34:t<3.3?7.52+(t-1.87)*8.4:Math.Max(0,19.532-(t-3.3)*16);
@@ -32,21 +53,25 @@ namespace BenchTrace {
         double Elapsed {get{return Zero==0?0:Devices.Now-Zero;}}
         sealed class Emulation:IWire {
             readonly VirtualRig rig;
+            readonly Unit unit;
             readonly bool panel;
             string last="";
-            bool streaming;
+            bool streaming,pending;
             int n;
             public int ReadTimeout {get;set;}
             public int BytesToRead{get{return panel?12:streaming?20:0;}}
-            public string PortName{get{return panel?"SIM2":"SIM1";}}
+            public string PortName{get{return unit.Port;}}
             bool echoed;
-            public Emulation(VirtualRig r,bool isPanel){rig=r;panel=isPanel;streaming=!panel && rig.AutoOutput;}
+            public Emulation(VirtualRig r,Unit u){rig=r;unit=u;panel=u.Kind==1;streaming=(u.Kind==0 && rig.AutoOutput)||u.Kind==3;}
             public void SkipPending(){}
             public void Dispose(){}
             public void Write(string cmd) {
+                Interlocked.Increment(ref unit.Writes);unit.Last=cmd;
+                if(!panel&&unit.Sent.Length<400)unit.Sent+=cmd.Replace("\r","")+" ";
                 if(panel&&cmd!="x"){rig.Unsafe=true;throw new Exception("Unapproved stand command");}
                 last=cmd;
                 if(panel){echoed=false;return;}
+                if(unit.Kind>=2){pending=true;return;}
                 switch(cmd) {
                     case "RM\r":case "RS\r":case "LIST\r":case "?C\r":break;
                     case "AOUT250\r":streaming=true;rig.Rate=250;if(rig.Profile)rig.Zero=Devices.Now;break;
@@ -63,6 +88,10 @@ namespace BenchTrace {
                     if(rig.Profile)return "0 "+Format.N(Travel(rig.Elapsed),"000.00")+" mm\r";
                     return "0 "+Format.N(2.859+rig.Replies*.003,"00.000")+" in\r";
                 }
+                if(unit.Kind==2) {
+                    if(!pending)throw new TimeoutException();
+                    pending=false;return "0 02.859 in\r";
+                }
                 if(streaming) {
                     Thread.Sleep(4);
                     if(!rig.Profile)return "1.30 N\r";
@@ -70,8 +99,8 @@ namespace BenchTrace {
                     return Format.N(Math.Round(y*20)/20,"0.00")+" N\r";
                 }
                 switch(last){
-                    case "RM\r":return "Model No: M5-50\r";
-                    case "RS\r":return "Serial No: 3927403\r";
+                    case "RM\r":return "Model No: "+unit.Model+"\r";
+                    case "RS\r":return "Serial No: "+unit.Serial+"\r";
                     case "LIST\r":return "V2.2.3;N;CUR;FLTC3;FLTP9;AOUT"+rig.Rate+";AOFF5;FULL;IPOL0;OPOL0;B3\r";
                     case "?C\r":return rig.Profile?"0.00 N\r":"1.30 N\r";
                 }
@@ -117,6 +146,161 @@ namespace BenchTrace {
                 Until(()=>!d.Gauge.Healthy&&!d.Panel.Healthy,3500,"device removal");
                 Console.WriteLine("PASS  Device removal indicators");
             } finally {d.Close();Until(()=>d.Closed,5000,"release");}
+        }
+        // Changing the gauge. A device nobody has given a role is never written to, a new gauge
+        // names itself, a known one is recognised again, and a device that does not answer as a
+        // gauge loses the role.
+        public static void Swap(string dir) {
+            var rig=new VirtualRig{AutoOutput=false};
+            Unit first=rig.Units[0],stand=rig.Units[1],second=rig.Add("5550001",0,"M5-100"),other=rig.Add("7770002",2),talker=rig.Add("8880003",3);
+            var known=new Roster();
+            var d=new Devices(dir,rig.List,rig.Connect,known);
+            try {
+                d.Monitor();
+                stand.Plugged=true;second.Plugged=true;
+                Until(()=>d.Panel.Healthy&&d.Unassigned().Contains("5550001"),5500,"a new device is listed");
+                Thread.Sleep(2000);
+                if(d.Gauge.Healthy||second.Writes!=0||!d.Gauge.Detail.Contains("5550001"))throw new Exception("A device with no role was used. Sent: "+second.Sent+" "+d.Gauge.Detail);
+                Console.WriteLine("PASS  A new Mark-10 device is listed for the user, and nothing is sent to it before it has a role");
+
+                known.Set("5550001",Role.Gauge);
+                Until(()=>d.Gauge.Healthy&&d.Using!=null,5500,"the new gauge answers");
+                GaugeId g=known.Gauge("5550001");
+                if(g.Model!="M5-100"||g.Serial!="5550001"||!d.Gauge.Detail.Contains("M5-100 5550001")||!second.Sent.StartsWith("RM RS LIST ?C"))
+                    throw new Exception("The new gauge was not read correctly: "+d.Gauge.Detail+" Sent: "+second.Sent);
+                d.Begin(new Options(),new RunInfo{Specimen="SWAP 01"});
+                Until(()=>d.Current!=null&&d.Current.Count>60&&d.Current.Positions.Count>4,4500,"recording on the new gauge");
+                d.Stop=true;
+                Until(()=>!d.Active,4000,"the run on the new gauge stops");
+                Run r=d.Current;
+                string meta=File.ReadAllText(Path.Combine(r.Dir,"Instruments.txt"));
+                var replay=Files.Load(Path.Combine(r.Dir,"Raw force.csv"),r.Opt);
+                if(r.Note!=""||r.Model!="M5-100"||r.GaugeSerial!="5550001"||r.PanelSerial!=Roster.FirstPanel||!meta.Contains("Model=M5-100")||!meta.Contains("Gauge=5550001")||
+                    !meta.Contains("Panel="+Roster.FirstPanel)||replay.Model!="M5-100"||replay.GaugeSerial!="5550001"||replay.PanelSerial!=Roster.FirstPanel)
+                    throw new Exception("The run does not name the new gauge. "+r.Note+" "+meta);
+                Console.WriteLine("PASS  A device given the gauge role names itself, and the run's files carry its model and serial number");
+
+                // The count is taken the moment the role is gone, not after the next look for devices.
+                Until(()=>d.Gauge.Healthy,5000,"the gauge is ready after its run");
+                known.Set("5550001",Role.NotUsed);
+                int writes=second.Writes;
+                known.Set(Roster.FirstPanel,Role.NotUsed);
+                int asks=stand.Writes;
+                Thread.Sleep(2200);
+                if(second.Writes!=writes||d.Gauge.Healthy)throw new Exception("A gauge that had lost its role was still written to");
+                if(stand.Writes!=asks||d.Panel.Healthy||!d.Panel.Detail.Contains("No control panel"))throw new Exception("A control panel without the role was still asked for travel: "+d.Panel.Detail);
+                known.Set(Roster.FirstPanel,Role.Panel);known.Set("5550001",Role.Gauge);
+                Until(()=>d.Panel.Healthy&&d.Gauge.Healthy&&d.Using!=null,7000,"both are used again");
+                Console.WriteLine("PASS  A gauge or a control panel that loses its role is sent nothing more from that moment");
+
+                second.Plugged=false;first.Plugged=true;
+                Until(()=>d.Gauge.Healthy&&d.Gauge.MatchId==Roster.FirstGauge&&d.Gauge.Detail.Contains("M5-50 "+Roster.FirstGauge),7000,"the first gauge is recognised again");
+                if(d.Unassigned().Count!=0)throw new Exception("A gauge used before was listed as a new device");
+                Console.WriteLine("PASS  A gauge used before is recognised again when it is connected, and is not listed as new");
+
+                second.Plugged=true;
+                Until(()=>!d.Gauge.Healthy&&d.Gauge.Label=="Two gauges",7000,"two gauges are refused");
+                Thread.Sleep(400);
+                int a=first.Writes,b=second.Writes;
+                Thread.Sleep(2000);
+                if(first.Writes!=a||second.Writes!=b||!d.Gauge.Detail.Contains("M5-50")||!d.Gauge.Detail.Contains("M5-100"))
+                    throw new Exception("With two gauges connected one was still used: "+d.Gauge.Detail);
+                Console.WriteLine("PASS  With two gauges connected neither is used, and the message names both");
+
+                second.Plugged=false;
+                Until(()=>d.Gauge.Healthy&&d.Gauge.MatchId==Roster.FirstGauge,7000,"one gauge again");
+                first.Model="M5-20";
+                Until(()=>!d.Gauge.Healthy&&d.Gauge.Detail.Contains("Unexpected gauge identity"),8000,"a changed model is refused");
+                Thread.Sleep(300);
+                if(first.Last!="RM\r")throw new Exception("More was asked of a gauge whose model had changed: "+first.Last);
+                first.Model="M5-50";first.Serial="1110001";
+                Until(()=>!d.Gauge.Healthy&&d.Gauge.Detail.Contains("1110001"),8000,"a changed serial number is refused");
+                Thread.Sleep(300);
+                if(first.Last!="RS\r")throw new Exception("More was asked of a gauge whose serial number had changed: "+first.Last);
+                first.Serial=Roster.FirstGauge;
+                Until(()=>d.Gauge.Healthy,7000,"the gauge is accepted again");
+                Console.WriteLine("PASS  A known gauge that answers with another model or serial number is asked nothing more");
+
+                first.Plugged=false;other.Plugged=true;
+                Until(()=>d.Unassigned().Contains("7770002")&&!d.Gauge.Healthy,7000,"a third device is listed");
+                known.Set("7770002",Role.Gauge);
+                Until(()=>known.Of("7770002")==Role.None,15000,"the role is taken away");
+                string note=d.TakeNote();
+                Thread.Sleep(1500);
+                if(other.Writes!=Roster.MaxTries||other.Sent.Trim()!="RM RM RM"||note==null||!note.Contains("7770002"))
+                    throw new Exception("A device that is not a gauge was handled wrongly. Sent: "+other.Sent+" Note: "+note);
+                other.Plugged=false;talker.Plugged=true;
+                Until(()=>d.Unassigned().Contains("8880003"),7000,"a sending device is listed");
+                known.Set("8880003",Role.Gauge);
+                Until(()=>known.Of("8880003")==Role.None,15000,"the role is taken away from a sending device");
+                note=d.TakeNote();
+                Thread.Sleep(1500);
+                if(talker.Writes!=0||note==null||!note.Contains("8880003")||d.Gauge.Healthy||rig.Unsafe)
+                    throw new Exception("A device that was already sending was handled wrongly. Sent: "+talker.Sent+" Note: "+note);
+                Console.WriteLine("PASS  A device that answers with no model is sent the identity query three times and nothing else, one that is already sending is sent nothing, and both lose the role");
+            } finally {d.Close();Until(()=>d.Closed,5000,"release");}
+        }
+        // The question about a new device, asked and answered in the real window.
+        public static void NewGauge(string folder,string data) {
+            var rig=new VirtualRig{AutoOutput=false};
+            Unit second=rig.Add("5550001",0,"M5-100");
+            rig.Units[1].Plugged=true;second.Plugged=true;
+            string file=Path.Combine(data,"settings.txt");
+            var settings=AppSettings.Load(file);
+            settings.DataFolder=data;
+            var device=new Devices(data,rig.List,rig.Connect,settings.Known);
+            var session=new Session(settings,device){Hidden=true};
+            Faults.Override=Path.Combine(data,"Fault log");
+            int step=0,answers=0;Exception failure=null;double deadline=Devices.Now+45,mark=0;
+            ThreadExceptionEventHandler onFault=delegate(object o,ThreadExceptionEventArgs e){if(failure==null)failure=e.Exception;Application.ExitThread();};
+            Application.ThreadException+=onFault;
+            // The confirmation is declined the first time and accepted the second.
+            var confirm=InstrumentsForm.Confirm;
+            InstrumentsForm.Confirm=delegate(IWin32Window owner,string usb){return usb=="5550001"&&++answers>1;};
+            session.Tick=delegate(MainWindow w) {
+                if(failure!=null)return;
+                if(Devices.Now>deadline){failure=new Exception("The new gauge test timed out at step "+step+". "+device.Gauge.Detail);Application.ExitThread();return;}
+                switch(step) {
+                    case 0:
+                        if(!w.NoticeText.Contains("5550001")||!device.Panel.Healthy)break;
+                        mark=Devices.Now;step=1;break;
+                    case 1:
+                        if(Devices.Now-mark<2)break;
+                        if(second.Writes!=0)throw new Exception("The new device was written to before the question was answered");
+                        Save(Client(w),folder,"Window new gauge question");
+                        w.Act(ActionId.NoticeA);mark=Devices.Now;step=2;break;
+                    case 2:
+                        // Declined at the confirmation: the question comes back and still nothing is sent.
+                        if(Devices.Now-mark<1.5||!w.NoticeText.Contains("5550001"))break;
+                        if(answers!=1||second.Writes!=0||device.Known.Of("5550001")!=Role.None)throw new Exception("Declining the confirmation did not leave the device alone");
+                        w.Act(ActionId.NoticeA);step=3;break;
+                    case 3:
+                        if(!device.Gauge.Healthy||device.Using==null||w.NoticeText!="")break;
+                        mark=Devices.Now;step=4;break;
+                    case 4:
+                        if(Devices.Now-mark<1)break;
+                        Save(Client(w),folder,"Window new gauge ready");
+                        rig.Units[0].Plugged=true;step=5;break;
+                    case 5:
+                        if(!w.NoticeText.Contains("Two force gauges")||device.Gauge.Healthy)break;
+                        Save(Client(w),folder,"Window two gauges");
+                        rig.Units[0].Plugged=false;step=6;break;
+                    case 6:
+                        if(w.NoticeText!=""||!device.Gauge.Healthy)break;
+                        step=7;w.Close();break;
+                }
+            };
+            int faults;
+            try {
+                device.Monitor();
+                faults=Program.Run(session);
+            } finally {InstrumentsForm.Confirm=confirm;Application.ThreadException-=onFault;session.Tick=null;Faults.Override="";}
+            if(failure!=null)throw new Exception("New gauge test failed at step "+step+": "+failure.Message,failure);
+            var saved=AppSettings.Load(file).Known;
+            GaugeId g=saved.Gauge("5550001");
+            if(step!=7||faults!=0||answers!=2||g==null||g.Model!="M5-100"||g.Serial!="5550001"||saved.Gauge(Roster.FirstGauge)==null||saved.Panel!=Roster.FirstPanel||!device.Closed||rig.Unsafe)
+                throw new Exception("The new gauge was not set up from the window. Step "+step+", faults "+faults+", answers "+answers);
+            Console.WriteLine("PASS  The window asks about a new device and sends it nothing while the question is open or declined. Accepting makes it the gauge and saves it, and a second gauge is refused with a message");
         }
         // Regression test for the December 18, 2026 crashes. Opens menus invisibly and
         // closes them for every reason Windows Forms reports.
@@ -179,6 +363,12 @@ namespace BenchTrace {
             forms.Add("Dialog test setup",()=>new SetupForm(new Options{Speed=120},0));
             forms.Add("Dialog test setup with a run on screen",()=>new SetupForm(new Options{Speed=120},0,true,false));
             forms.Add("Dialog data columns",()=>new ColumnsForm(new Options()));
+            forms.Add("Dialog instruments",()=>{
+                var known=new Roster();
+                known.Set("5550001",Role.Gauge);known.Learn(new GaugeId{Usb="5550001",Model="M5-100",Serial="5550001"});
+                var here=new Dictionary<string,string>{{Roster.FirstPanel,"COM12"},{"5550001","COM13"},{"6660003","COM14"}};
+                return new InstrumentsForm(known,()=>here);
+            });
             forms.Add("Dialog about",()=>new AboutForm(AppSettings.DefaultFolder()));
             forms.Add("Dialog quick start",()=>new HelpForm());
             foreach(var item in forms) using(Form f=item.Value()) {
@@ -198,6 +388,17 @@ namespace BenchTrace {
                 if(!found)throw new Exception("Speed was not shown in the remembered unit");
             }
             Console.WriteLine("PASS  "+forms.Count+" dialogs open with their controls, and the speed unit is remembered");
+            // What the instrument threads learn while the Instruments dialog is open must survive its OK.
+            var live=new Roster();live.Set("5550001",Role.Gauge);live.Set("7770002",Role.Gauge);
+            using(var form=new InstrumentsForm(live,()=>new Dictionary<string,string>())) {
+                live.Learn(new GaugeId{Usb="5550001",Model="M5-100",Serial="5550001"});
+                for(int i=0;i<Roster.MaxTries;i++)live.Failed("7770002");
+                form.Choose("6660003",Role.NotUsed);
+                form.Apply();
+                if(!live.Gauge("5550001").Proven||live.Of("7770002")!=Role.None||live.Of("6660003")!=Role.NotUsed||live.Panel!=Roster.FirstPanel)
+                    throw new Exception("OK in the Instruments dialog undid what happened while it was open");
+            }
+            Console.WriteLine("PASS  OK in the Instruments dialog applies only what the user changed and keeps what was learned or withdrawn meanwhile");
         }
         sealed class Thrower:IMessageFilter {
             public bool PreFilterMessage(ref Message m) {
@@ -242,6 +443,11 @@ namespace BenchTrace {
                         if(settings.Specimen!="FLX-A-04")throw new Exception("The specimen ID did not advance: "+settings.Specimen);
                         Save(Client(w),folder,"Window run saved");
                         Console.WriteLine("PASS  A complete run from the window: named folder, raw logs, tables, workbook, report, next specimen ID");
+                        step=30;break;
+                    case 30:
+                        // When the report takes more than five seconds to print, the gauge link has gone
+                        // quiet and Start run is unavailable until the gauge has answered again.
+                        if(!device.Gauge.Healthy)break;
                         w.Act(ActionId.Start);step=4;break;
                     case 4:
                         if(!device.Active||r==null||r.Dir==firstRun||r.Dir==""||count<80)break;

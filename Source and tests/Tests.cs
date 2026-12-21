@@ -85,7 +85,7 @@ namespace BenchTrace {
 
             var data=new PlotData();var view=new View{Zero=true,Speed=false,Mode=0};
             var s=data.Get(a,o,view,1030);
-            s.Gauge="COM11";s.Panel="COM12";s.GaugeOk=s.PanelOk=true;s.Active=true;s.GaugeNow=s.Last;s.Note="Recording. 211 travel replies.";
+            s.Gauge="M5-50 · COM11";s.Panel="COM12";s.GaugeOk=s.PanelOk=true;s.Active=true;s.GaugeNow=s.Last;s.Note="Recording. 211 travel replies.";
             Render(s,view,a,1280,790,"Layout recording",1);
             view.Mode=1;view.All=false;view.Minutes=.065;view.Mean=true;
             s=data.Get(a,o,view,850);
@@ -94,7 +94,7 @@ namespace BenchTrace {
             s=data.Get(a,o,view,850);s.FromFile=true;s.Note="Opened FLX-A-03 2026-12-18 093305";s.Gauge="Offline";s.Panel="Offline";
             Render(s,view,a,(int)Dashboard.MinW,(int)Dashboard.MinH,"Layout smallest window, held view with the mean",1);
             view=new View{Mode=2,Speed=true};
-            s=data.Get(a,o,view,1150);s.Gauge="COM11";s.Panel="Busy";s.GaugeOk=true;s.GaugeNow=-.15;
+            s=data.Get(a,o,view,1150);s.Gauge="M5-50 · COM11";s.Panel="Busy";s.GaugeOk=true;s.GaugeNow=-.15;
             Render(s,view,a,1280,790,"Layout calculated travel at 150 percent",1.5f);
             view.Mode=0;view.Speed=false;
             var blank=data.Get(null,o,view,830);blank.Gauge="Offline";blank.Panel="Offline";blank.Note="";
@@ -175,11 +175,33 @@ namespace BenchTrace {
             var set=AppSettings.Load(file);
             set.Opt.Speed=254;set.Opt.Window=9;set.Opt.Show[(int)Field.Raw]=true;set.SpeedUnit=1;set.Operator="KZ";set.Specimen="FLX-A-04";
             set.Out.Report=false;set.View.Mode=1;set.View.Mean=true;set.View.Minutes=.25;set.View.All=false;set.DataFolder=@"D:\Lab data";set.X=10;set.Y=20;set.W=1300;set.H=800;
+            set.Known.Set("5550001",Role.Gauge);set.Known.Learn(new GaugeId{Usb="5550001",Model="M5-100",Serial="5550001"});
+            set.Known.Set("6660003",Role.NotUsed);set.Known.Set("8880004",Role.Panel);set.Known.Set("9990005",Role.Gauge);
             set.Save();
             var again=AppSettings.Load(file);
             Require(again.Opt.Speed==254&&again.Opt.Window==9&&again.Opt.Show[(int)Field.Raw]&&again.SpeedUnit==1&&again.Operator=="KZ"&&again.Specimen=="FLX-A-04"&&
                 !again.Out.Report&&again.Out.Workbook&&again.View.Mode==1&&again.View.Mean&&again.View.Minutes==.25&&!again.View.All&&again.Folder==@"D:\Lab data"&&again.W==1300,
                 "Settings are remembered between sessions");
+            Require(again.Known.Panel=="8880004"&&again.Known.Of(Roster.FirstPanel)==Role.None&&again.Known.Gauge("5550001").Name=="M5-100 5550001"&&
+                again.Known.Gauge(Roster.FirstGauge).Name=="M5-50 "+Roster.FirstGauge&&again.Known.Of("6660003")==Role.NotUsed&&again.Known.Of("9990005")==Role.None&&again.Known.Gauges().Count==2,
+                "The gauges, the control panel and the devices not to use are remembered between sessions, and a gauge that never named itself is not");
+            again.Known.Set(Roster.FirstGauge,Role.NotUsed);again.Save();
+            string old=Path.Combine(dir,"settings from 3.0.txt");
+            File.WriteAllText(old,"Operator=KZ\r\nSpecimen=FLX-A-04\r\n");
+            var from30=AppSettings.Load(old);
+            Require(AppSettings.Load(file).Known.Of(Roster.FirstGauge)==Role.NotUsed&&from30.Operator=="KZ"&&from30.Known.Gauge(Roster.FirstGauge).Proven&&from30.Known.Panel==Roster.FirstPanel&&from30.Known.Gauges().Count==1,
+                "A settings file from 3.0 keeps the first gauge and control panel, and a gauge taken off the list stays off");
+            var roster=new Roster();
+            roster.Set("A1",Role.Gauge);roster.Set("A1",Role.Panel);
+            Require(roster.Of("A1")==Role.Panel&&roster.Of("a1")==Role.Panel&&roster.Of(Roster.FirstPanel)==Role.None&&roster.Gauge("A1")==null,"A device has one role, and there is one control panel");
+            roster.Set("B2",Role.Gauge);
+            Require(!roster.Failed("B2")&&!roster.Failed("B2")&&roster.Failed("B2")&&roster.Of("B2")==Role.None&&!roster.Failed(Roster.FirstGauge)&&roster.Of(Roster.FirstGauge)==Role.Gauge,
+                "A gauge that has never answered loses the role after three failures, and a known gauge never does");
+            roster.Set("C3",Role.Gauge);roster.Failed("C3");roster.Failed("C3");
+            int sent=0;
+            Require(roster.Copy().Failed("C3")&&roster.Of("C3")==Role.Gauge&&roster.Guard("A1",Role.Panel,delegate{sent++;})&&!roster.Guard("A1",Role.Gauge,delegate{sent++;})&&
+                !roster.Guard("Z9",Role.Gauge,delegate{sent++;})&&!roster.Guard("C3",Role.Panel,delegate{sent++;})&&sent==1,
+                "A copy of the list keeps the failures counted so far, and a write goes out only to a device in the role it is meant for");
             Console.WriteLine("Synthetic export directory: "+dir);
         }
         static void ReportTests() {
@@ -232,7 +254,8 @@ namespace BenchTrace {
             Console.WriteLine("Recovered copy: "+copy);
         }
         static void Live() {
-            Devices d=new Devices(check);
+            // The instruments this Windows account has set up in BenchTrace, or the first gauge and panel.
+            Devices d=new Devices(check,AppSettings.Load().Known);
             d.Monitor();
             try {
                 double end=Devices.Now+7;
@@ -268,10 +291,12 @@ namespace BenchTrace {
                     DataTests();ReportTests();
                     WorkbookTests.Run(Recorder.Folder(check,"Workbook test output"));
                     VirtualRig.Test(Recorder.Folder(check,"Simulated devices"));
+                    VirtualRig.Swap(Recorder.Folder(check,"Gauge change"));
                     // The window test comes before the menu test. Opening a menu with no message
                     // loop running leaves a Windows Forms message hook behind, and a fault raised
                     // inside that hook cannot be caught. The program itself never opens a menu that way.
                     VirtualRig.Window(screens,Recorder.Folder(check,"Window test recordings"));
+                    VirtualRig.NewGauge(screens,Recorder.Folder(check,"New gauge window test"));
                     VirtualRig.Dialogs(screens);VirtualRig.MenuLifetime();
                 }
                 for(int i=0;i<args.Length;i++) {

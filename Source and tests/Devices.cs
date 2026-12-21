@@ -43,10 +43,141 @@ namespace BenchTrace {
         public string Display {get{lock(this)return Healthy?Port:Ready?"No data":Label;}}
     }
 
+    enum Role { None, Gauge, Panel, NotUsed }
+    // A gauge as it names itself, and the serial number in its USB identity that Windows knows it by.
+    sealed class GaugeId {
+        public string Usb="",Model="",Serial="";
+        public int Tries;                         // connections that failed before it had named itself
+        public bool Proven {get{return Model!="";}}
+        public string Name {get{return Proven?Model+" "+Serial:"serial "+Usb;}}
+        public GaugeId Copy(){return (GaugeId)MemberwiseClone();}
+    }
+    // The Mark-10 USB devices BenchTrace may talk to. A gauge and a stand's control panel are the
+    // same kind of USB device to Windows, so each is known by the serial number in its USB
+    // identity and by the role a person gave it. A device with no role is never written to.
+    sealed class Roster {
+        public const string FirstGauge="3927403",FirstModel="M5-50",FirstPanel="4194239";
+        public const int MaxTries=3;
+        readonly object gate=new object();
+        // Held for the length of a write to an instrument and by everything that changes a role,
+        // so a role cannot change under a write. Reading the list takes only the other lock and
+        // never waits for a write. Always taken before gate.
+        readonly object writing=new object();
+        readonly List<GaugeId> gauges=new List<GaugeId>();
+        readonly List<string> unused=new List<string>();
+        string panel=FirstPanel;
+        int version;
+        // A new installation knows the gauge and the control panel the program was written for.
+        public Roster(){gauges.Add(new GaugeId{Usb=FirstGauge,Model=FirstModel,Serial=FirstGauge});}
+        static bool Same(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
+        static string Clean(string s) {
+            var sb=new System.Text.StringBuilder();
+            foreach(char ch in (s??"").Trim())if(!Char.IsControl(ch)&&sb.Length<48)sb.Append(ch=='|'?'/':ch);
+            return sb.ToString();
+        }
+        GaugeId Find(string usb){foreach(GaugeId g in gauges)if(Same(g.Usb,usb))return g;return null;}
+        void Drop(string usb) {
+            gauges.RemoveAll(g=>Same(g.Usb,usb));unused.RemoveAll(s=>Same(s,usb));
+            if(Same(panel,usb))panel="";
+        }
+        public int Version {get{lock(gate)return version;}}
+        public string Panel {get{lock(gate)return panel;}}
+        public Role Of(string usb) {
+            lock(gate) {
+                if(String.IsNullOrEmpty(usb))return Role.None;
+                if(Same(panel,usb))return Role.Panel;
+                if(Find(usb)!=null)return Role.Gauge;
+                foreach(string s in unused)if(Same(s,usb))return Role.NotUsed;
+                return Role.None;
+            }
+        }
+        public GaugeId Gauge(string usb){lock(gate){GaugeId g=Find(usb??"");return g==null?null:g.Copy();}}
+        public List<GaugeId> Gauges(){lock(gate){var list=new List<GaugeId>();foreach(GaugeId g in gauges)list.Add(g.Copy());return list;}}
+        // Giving a device a role takes away any role it had. There is one control panel: a new one replaces the old.
+        public void Set(string usb,Role role) {
+            usb=Clean(usb);
+            lock(writing)lock(gate) {
+                if(usb==""||Of(usb)==role)return;
+                Drop(usb);
+                if(role==Role.Gauge)gauges.Add(new GaugeId{Usb=usb});
+                else if(role==Role.Panel)panel=usb;
+                else if(role==Role.NotUsed)unused.Add(usb);
+                version++;
+            }
+        }
+        // The first complete answer from a gauge is kept. Later answers are compared with it.
+        public void Learn(GaugeId seen) {
+            lock(gate) {
+                GaugeId g=Find(seen.Usb);
+                if(g==null||g.Proven)return;
+                g.Model=Clean(seen.Model);g.Serial=Clean(seen.Serial);g.Tries=0;version++;
+            }
+        }
+        // A device given the gauge role that has never named itself gets three connections.
+        // True when this failure used the last of them and the role was taken away.
+        public bool Failed(string usb) {
+            lock(writing)lock(gate) {
+                GaugeId g=Find(usb??"");
+                if(g==null||g.Proven||++g.Tries<MaxTries)return false;
+                Drop(g.Usb);version++;return true;
+            }
+        }
+        // The lines kept in the settings file.
+        public List<KeyValuePair<string,string>> Lines() {
+            var list=new List<KeyValuePair<string,string>>();
+            lock(gate) {
+                list.Add(new KeyValuePair<string,string>("ControlPanel",panel));
+                // A gauge that has not named itself is not saved: after a restart the question is asked again.
+                foreach(GaugeId g in gauges)if(g.Proven)list.Add(new KeyValuePair<string,string>("ForceGauge",g.Usb+"|"+g.Model+"|"+g.Serial));
+                foreach(string s in unused)list.Add(new KeyValuePair<string,string>("NotUsed",s));
+            }
+            return list;
+        }
+        public void Clear(){lock(writing)lock(gate){gauges.Clear();unused.Clear();panel="";}}
+        public void Read(string key,string value) {
+            string[] a=(value??"").Split('|');string usb=Clean(a[0]);
+            lock(writing)lock(gate) {
+                if(usb==""||Of(usb)!=Role.None)return;
+                if(key=="ControlPanel"){if(panel=="")panel=usb;}
+                else if(key=="ForceGauge") {
+                    var g=new GaugeId{Usb=usb};
+                    if(a.Length>=3&&Clean(a[1])!=""&&Clean(a[2])!=""){g.Model=Clean(a[1]);g.Serial=Clean(a[2]);}
+                    gauges.Add(g);
+                }
+                else if(key=="NotUsed")unused.Add(usb);
+            }
+        }
+        public Roster Copy() {
+            var r=new Roster();r.Clear();
+            lock(gate){foreach(GaugeId g in gauges)r.gauges.Add(g.Copy());r.unused.AddRange(unused);r.panel=panel;}
+            return r;
+        }
+        // Runs a write only while the device has the role the write is meant for. The roles
+        // cannot change between the check and the write.
+        public bool Guard(string usb,Role role,Action write) {
+            lock(writing){if(Of(usb)!=role)return false;write();return true;}
+        }
+    }
+    // Every write to an instrument goes through here, so a device that has lost its role, or
+    // been given another, is sent nothing more on a connection opened before the change.
+    sealed class Guarded:IWire {
+        readonly IWire wire;readonly Roster known;readonly string usb;readonly Role role;
+        public Guarded(IWire w,Roster r,string id,Role opened){wire=w;known=r;usb=id;role=opened;}
+        public int BytesToRead {get{return wire.BytesToRead;}}
+        public string PortName {get{return wire.PortName;}}
+        public int ReadTimeout {get{return wire.ReadTimeout;}set{wire.ReadTimeout=value;}}
+        public void Write(string text) {
+            if(!known.Guard(usb,role,delegate{wire.Write(text);}))throw new IOException("This device no longer has the role it was opened for.");
+        }
+        public string ReadLine(){return wire.ReadLine();}
+        public void SkipPending(){wire.SkipPending();}
+        public void Dispose(){wire.Dispose();}
+    }
+
     sealed class Devices {
-        public const string ForceId="3927403", PanelId="4194239";
         const string USB=@"USB\VID_10C4&PID_83AA\";
         public readonly Link Gauge=new Link(), Panel=new Link();
+        public readonly Roster Known;
         public volatile bool Quit,Stop,Active,Finishing,Starting;
         public volatile string Status="",LastFolder="",Folder;
         public volatile Run Current;
@@ -62,10 +193,27 @@ namespace BenchTrace {
         Thread reader,controller,watch;
         readonly Func<Dictionary<string,string>> enumerate;
         readonly Func<Link,string,IWire> connect;
-        public Devices(string folder):this(folder,Ports,Open){}
-        internal Devices(string folder,Func<Dictionary<string,string>> list,Func<Link,string,IWire> open){
-            Folder=folder;enumerate=list;connect=open;
+        volatile Dictionary<string,string> present=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        volatile string panelSerial="";
+        readonly Queue<string> notes=new Queue<string>();
+        public Devices(string folder,Roster known=null):this(folder,Ports,Open,known){}
+        internal Devices(string folder,Func<Dictionary<string,string>> list,Func<Link,string,IWire> open,Roster known=null){
+            Folder=folder;enumerate=list;connect=open;Known=known??new Roster();
         }
+        // Serial number and COM port of every Mark-10 USB device Windows lists. Replaced whole at
+        // each scan, so it is only ever read.
+        public Dictionary<string,string> Present {get{return present;}}
+        // Connected devices that nobody has given a role. Nothing is ever sent to them.
+        public List<string> Unassigned() {
+            var list=new List<string>();
+            foreach(string usb in present.Keys)if(Known.Of(usb)==Role.None)list.Add(usb);
+            list.Sort(StringComparer.OrdinalIgnoreCase);return list;
+        }
+        // The gauge in use as it named itself, or null until one has answered.
+        public GaugeId Using {get{GaugeId g=Known.Gauge(Gauge.MatchId);return g!=null&&g.Proven?g:null;}}
+        // Something the person at the screen should be told, once.
+        public string TakeNote(){lock(notes)return notes.Count>0?notes.Dequeue():null;}
+        void Tell(string text){lock(notes)notes.Enqueue(text);}
         public static double Now {get{return (double)Stopwatch.GetTimestamp()/Stopwatch.Frequency;}}
         [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long ft);
         static long Utc() {long ft;GetSystemTimePreciseAsFileTime(out ft);return ft;}
@@ -81,7 +229,7 @@ namespace BenchTrace {
         public bool Closed {get{return reader==null || (!reader.IsAlive && !controller.IsAlive && !watch.IsAlive);}}
         public bool Busy {get{return Active||Finishing||Starting;}}
         public void Begin(Options config,RunInfo info=null,Outputs files=null) {
-            if(Active||!Gauge.Healthy||Quit)return;
+            if(Active||!Gauge.Healthy||Quit||Known.Of(Gauge.MatchId)!=Role.Gauge)return;
             Stop=false;Starting=true;Active=true;Status="Preparing instruments…";
             var run=new Run(config);
             if(info!=null)run.Info=info.Copy();
@@ -98,10 +246,19 @@ namespace BenchTrace {
             } catch(IOException){} catch(UnauthorizedAccessException){}
         }
         void Pause(int ms) { for(int n=0;n<ms && !Quit;n+=50) Thread.Sleep(Math.Min(50,ms-n)); }
-        void Found(Link link,string port,string id) {
-            if(link.Port==port)return;
-            link.Status(port==""?"Offline":"Checking",port==""?"USB device not connected":port+" • Verifying replies");
+        void Found(Link link,string port,string id,string waiting,string label="Offline") {
+            if(link.Port==port&&link.MatchId==id&&(port!=""||(link.Detail==waiting&&link.Label==label)))return;
+            link.Status(port==""?label:"Checking",port==""?waiting:port+" • Verifying replies");
             link.MatchId=id;link.Port=port;
+        }
+        string Waiting(Dictionary<string,string> seen) {
+            foreach(string usb in seen.Keys)if(Known.Of(usb)==Role.None)
+                return "A Mark-10 device with serial "+usb+" is connected and has no role yet. Select Tools, Instruments.";
+            var known=Known.Gauges();
+            if(known.Count==0)return "No force gauge is set up. Connect one, then select Tools, Instruments.";
+            var names=new List<string>();
+            foreach(GaugeId g in known)if(names.Count<3)names.Add(g.Name);
+            return "Waiting for "+(known.Count==1?"the":"a")+" force gauge • "+String.Join(", ",names)+(known.Count>3?" and others":"");
         }
         static Dictionary<string,string> Ports() {
             var list=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -113,18 +270,34 @@ namespace BenchTrace {
             return list;
         }
         void Detect() {
-            Gauge.Status("Offline","Waiting for M5-50 • "+ForceId);
-            Panel.Status("Offline","Waiting for controller • "+PanelId);
+            Gauge.Status("Offline","Looking for the force gauge");
+            Panel.Status("Offline","Looking for the control panel");
             while(!Quit) {
+                int roles=Known.Version;
                 try {
-                    var ports=enumerate();string a,b;
-                    ports.TryGetValue(USB+ForceId,out a);ports.TryGetValue(USB+PanelId,out b);
-                    Found(Gauge,a??"",ForceId);Found(Panel,b??"",PanelId);
+                    var seen=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+                    foreach(var item in enumerate())
+                        if(item.Key.StartsWith(USB,StringComparison.OrdinalIgnoreCase)&&item.Key.Length>USB.Length)seen[item.Key.Substring(USB.Length)]=item.Value;
+                    present=seen;
+                    string port,panel=Known.Panel;
+                    if(panel=="")Found(Panel,"","","No control panel is set up. Select Tools, Instruments.");
+                    else {seen.TryGetValue(panel,out port);Found(Panel,port??"",panel,"Waiting for the control panel • "+panel);}
+                    // A gauge that is recording stays the gauge until its run ends, whatever else is plugged in.
+                    string held=Gauge.MatchId;
+                    bool keep=Active&&held!=""&&Gauge.Port!=""&&seen.TryGetValue(held,out port)&&port==Gauge.Port&&Known.Of(held)==Role.Gauge;
+                    if(!keep) {
+                        var here=new List<GaugeId>();
+                        foreach(GaugeId g in Known.Gauges())if(seen.ContainsKey(g.Usb))here.Add(g);
+                        if(here.Count==1)Found(Gauge,seen[here[0].Usb],here[0].Usb,"");
+                        else if(here.Count>1)Found(Gauge,"","","Two force gauges are connected: "+here[0].Name+" and "+here[1].Name+". Disconnect one of them.","Two gauges");
+                        else Found(Gauge,"","",Waiting(seen));
+                    }
                 } catch(Exception ex) {
                     if(!Gauge.Active)Gauge.Status("USB error",ex.Message);
                     if(!Panel.Active)Panel.Status("USB error",ex.Message);
                 }
-                Pause(1500);
+                // Look again at once when a role changes, and otherwise every second and a half.
+                for(int n=0;n<1500&&!Quit&&Known.Version==roles;n+=50)Thread.Sleep(50);
             }
         }
         static IWire Open(Link link,string expected) {
@@ -180,9 +353,11 @@ namespace BenchTrace {
         }
         void TravelLoop() {
             while(!Quit) {
-                if(Panel.Port==""){Pause(200);continue;}
+                string id=Panel.MatchId;
+                if(Panel.Port==""||id==""){Pause(200);continue;}
                 try {
-                    using(var p=connect(Panel,PanelId)){
+                    using(var p=new Guarded(connect(Panel,id),Known,id,Role.Panel)){
+                        panelSerial=id;
                         p.ReadTimeout=350;
                         Thread.Sleep(90);
                         do {
@@ -191,7 +366,7 @@ namespace BenchTrace {
                             string raw=QueryTravel(p,out begin,out end);
                             var pt=new Travel((begin+end)/2,end-begin,Utc(),raw);
                             if(pt.Rtt>Run.MaxRtt)Panel.Status("Slow","Reply took over 120 ms. Excluded from alignment.");
-                            else Panel.Status("Ready",p.PortName+" • "+PanelId+" • "+raw.Trim(),true,pt.Mm);
+                            else Panel.Status("Ready",p.PortName+" • "+id+" • "+raw.Trim(),true,pt.Mm);
                             if(requested)lock(io) {
                                 if(capture) {
                                     try {
@@ -205,7 +380,7 @@ namespace BenchTrace {
                             int wait=(int)Math.Round((.025-(Now-begin))*1000);
                             if(wait>0)Thread.Sleep(wait);
                             lock(io) Panel.Active=capture;
-                        }while(Panel.Active && !Quit && Panel.Port==p.PortName);
+                        }while(Panel.Active && !Quit && Panel.Port==p.PortName && Panel.MatchId==id);
                     }
                 } catch(Exception ex) {Fault(Panel,ex);Pause(650);}
                 Panel.Active=false;
@@ -216,7 +391,7 @@ namespace BenchTrace {
             }
         }
         void AddTravel(Travel t) {
-            lock(Gate) {Current.PanelSerial=PanelId;Current.AddTravel(t);}
+            lock(Gate) {Current.PanelSerial=panelSerial;Current.AddTravel(t);}
             recorder.Write(t);
         }
         static string Ask(IWire p,string cmd) {
@@ -290,8 +465,8 @@ namespace BenchTrace {
                 Gauge.Status("Ready",detail,true,n);last=t;
             }
         }
-        void Record(IWire p,Run r,string settings,string unit,bool inv,int prior,string detail) {
-            r.Model="M5-50";r.GaugeSerial=ForceId;r.Unit=unit;r.Setup=settings;
+        void Record(IWire p,Run r,GaugeId gauge,string settings,string unit,bool inv,int prior,string detail) {
+            r.Model=gauge.Model;r.GaugeSerial=gauge.Serial;r.PanelSerial=Known.Panel;r.Unit=unit;r.Setup=settings;
             Gauge.Active=true;
             try {
                 using(recorder=new Recorder(r,Folder)) {
@@ -315,8 +490,12 @@ namespace BenchTrace {
         }
         // An already streaming gauge has no quiet interval in which to read LIST.
         // Observe at idle. Only interrupt a recognized stream after Start run.
-        bool CheckIncoming(IWire p,bool run) {
+        bool CheckIncoming(IWire p,bool run,string id) {
             if(p.BytesToRead==0)return false;
+            // Stopping a stream means writing to the device. One that has not named itself is
+            // written to only to ask its name, and it cannot be asked while it is sending.
+            GaugeId asked=Known.Gauge(id);
+            if(asked==null||!asked.Proven)throw new IOException("It was sending data before it had named itself. Stop its automatic output first.");
             int valid=0;string previous=null;
             for(int i=0;i<5;i++) {
                 double value;string unit;
@@ -326,35 +505,68 @@ namespace BenchTrace {
                 valid=previous==unit?valid+1:1;previous=unit;
                 if(valid<2)continue;
                 if(!run) {
-                    Gauge.Status("Ready",p.PortName+" • "+ForceId+" • Already streaming "+raw+
+                    GaugeId known=Known.Gauge(id);
+                    Gauge.Status("Ready",p.PortName+" • "+(known==null?id:known.Name)+" • Already streaming "+raw+
                         ". Start run verifies mode, unit and polarity before saving.",true,newtons);
                     return true;
                 }
                 p.Write("AOUT0\r");Drain(p);p.ReadTimeout=600;
                 return false;
             }
-            throw new IOException("Unrecognized gauge data. Check the M5-50 display.");
+            throw new IOException("Unrecognized gauge data. Check the gauge display.");
+        }
+        // A gauge answers RM with a label and its model, and RS with a label and its serial number.
+        static string LastWord(string reply) {
+            string[] words=reply.Trim().Split(new[]{' ','\t'},StringSplitOptions.RemoveEmptyEntries);
+            return words.Length<2?"":words[words.Length-1];
+        }
+        // The gauge names itself before anything else is asked of it. One that BenchTrace has
+        // used before must give the same model and serial number as it did then.
+        GaugeId Identify(IWire p,string usb) {
+            GaugeId known=Known.Gauge(usb);
+            if(known==null)throw new IOException("This device no longer has the role of force gauge.");
+            var seen=new GaugeId{Usb=usb};
+            seen.Model=LastWord(Ask(p,"RM"));
+            if(known.Proven?seen.Model!=known.Model:!ModelWord.IsMatch(seen.Model))throw new IOException(Mismatch(known,seen.Model));
+            seen.Serial=LastWord(Ask(p,"RS"));
+            if(known.Proven?seen.Serial!=known.Serial:!SerialWord.IsMatch(seen.Serial)||!HasDigit(seen.Serial))throw new IOException(Mismatch(known,seen.Model+" "+seen.Serial));
+            return seen;
+        }
+        // A Mark-10 force gauge or indicator model starts with M and a digit, as in M5-50 or M7I.
+        // A reading, a unit or an error code does not.
+        static readonly Regex ModelWord=new Regex(@"\A[Mm][0-9][A-Za-z0-9.\-]{0,14}\z",RegexOptions.CultureInvariant);
+        static readonly Regex SerialWord=new Regex(@"\A[A-Za-z0-9\-]{3,20}\z",RegexOptions.CultureInvariant);
+        static bool HasDigit(string s){foreach(char c in s)if(c>='0'&&c<='9')return true;return false;}
+        static string Mismatch(GaugeId known,string answer) {
+            return known.Proven?"Unexpected gauge identity. Expected "+known.Name+", and the device answered "+answer.Trim()+".":
+                "It did not answer as a Mark-10 gauge.";
         }
         void ForceLoop() {
             while(!Quit || Active) {
                 if(!Active && Gauge.Port==""){start.WaitOne(200);continue;}
-                bool run=Active;
-                string error="";
+                bool run=Active,opened=false;
+                string error="",id=Gauge.MatchId;
                 try {
-                    using(var p=connect(Gauge,ForceId)) {
+                    using(var p=new Guarded(connect(Gauge,id),Known,id,Role.Gauge)) {
+                        opened=true;
                         Thread.Sleep(170);
-                        if(!CheckIncoming(p,run)) {
-                            if(!Ask(p,"RM").EndsWith(" M5-50") || !Ask(p,"RS").EndsWith(" "+ForceId))
-                                throw new IOException("Unexpected gauge identity.");
+                        if(!CheckIncoming(p,run,id)) {
+                            GaugeId gauge=Identify(p,id);
                             string settings=Ask(p,"LIST"),unit;bool inv;
+                            // A settings list is proof enough of a gauge, even one in a mode BenchTrace cannot record from.
+                            if(settings.Split(';').Length>=6)Known.Learn(gauge);
                             int prior=Setup(settings,out unit,out inv);
                             double n=ReadForce(Ask(p,"?C"),unit,inv);
-                            string detail=p.PortName+" • "+ForceId+" • "+settings;
+                            string detail=p.PortName+" • "+gauge.Model+" "+gauge.Serial+" • "+settings;
                             Gauge.Status("Ready",detail,true,n);
-                            if(run)Record(p,Current,settings,unit,inv,prior,detail);
+                            if(run)Record(p,Current,gauge,settings,unit,inv,prior,detail);
                         }
                     }
-                } catch(Exception ex){Fault(Gauge,ex);error=ex.Message;}
+                } catch(Exception ex) {
+                    Fault(Gauge,ex);error=ex.Message;
+                    if(opened&&Known.Failed(id))
+                        Tell("Serial "+id+" is no longer used as a gauge. "+(ex is TimeoutException?"It gave no answer. Check that its baud rate is 115,200.":ex.Message));
+                }
                 if(run) {
                     Run r=Current;Finishing=true;Starting=false;
                     if(Status.StartsWith("Travel log error"))error=Status;

@@ -1,11 +1,11 @@
-# BenchTrace 3.0
+# BenchTrace 3.1
 
-BenchTrace records force from the Mark-10 M5-50 and crosshead travel from the stand's control panel on one clock. It reads both instruments. It never moves the stand, zeroes an instrument or clears the gauge's peaks.
+BenchTrace records force from a Mark-10 force gauge and crosshead travel from the stand's control panel on one clock. It reads both instruments. It never moves the stand, zeroes an instrument or clears the gauge's peaks.
 
 ## Run a test
 
-- Connect both USB cables and switch both instruments on. Leave the M5-50 on its measurement screen in real-time mode with signed output.
-- Wait for READY on the left of the blue band. The band also shows the COM port of each instrument. NO GAUGE means the gauge is not answering: select Help, Connection details.
+- Connect both USB cables and switch both instruments on. Leave the gauge on its measurement screen in real-time mode with signed output.
+- Wait for READY on the left of the blue band. The band also shows the gauge's model and the COM port of each instrument. NO GAUGE means no gauge is answering: select Help, Connection details.
 - Type the specimen ID and your name in the band. The ID becomes the name of the run's folder. An ID that ends in a number moves on by one after each saved run, and the field is then labelled Next specimen.
 - Select Start run, or press F5. The plate turns red and shows the run clock. The ID and operator are locked for the run. Notes can be typed at any time.
 - Drive the stand from its own control panel as usual.
@@ -44,6 +44,15 @@ Tools, Files written when a run stops turns the table, the workbook and the repo
 - If a file of the run is open in Excel or a PDF viewer while it is saved, that file is left as it was and a message names it. Close it and select Save changes again.
 - File, Open run shows an earlier run: choose its Raw force.csv.
 - File, Print report sends the page to a printer.
+
+## Change the gauge
+
+- Stop any recording. Disconnect the gauge in use, connect the other one and switch it on. Connect one gauge at a time.
+- Leave the new gauge on its measurement screen in real-time mode with signed output, with its baud rate at 115,200.
+- A gauge used before is recognised by itself, and the band shows its model.
+- For a gauge BenchTrace has not seen, a yellow bar asks: New Mark-10 device. Is it a force gauge? Check the serial number in the bar against the label on the gauge, then select Use as the force gauge. BenchTrace reads the model from the gauge, and each run's files name the gauge it was recorded with.
+- Tools, Instruments lists every Mark-10 device and its role. BenchTrace sends nothing to a device that has no role, and asks the control panel only for its position.
+- The first-drop limits in Test setup are in newtons. Review them when the new gauge has another capacity.
 
 ## Travel
 

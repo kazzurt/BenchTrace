@@ -14,6 +14,7 @@ namespace BenchTrace {
         public Options Opt=new Options();
         public Outputs Out=new Outputs();
         public View View=new View();
+        public Roster Known=new Roster();       // which Mark-10 devices are the gauge and the control panel
         public string DataFolder="",Operator="",Specimen="",File="";
         public int SpeedUnit;
         public int X=int.MinValue,Y,W,H;
@@ -70,6 +71,10 @@ namespace BenchTrace {
                         case "W":if(whole)a.W=n;break;
                         case "H":if(whole)a.H=n;break;
                         case "Maximized":a.Maximized=Flag(v);break;
+                        // The Instruments line comes first and means the list that follows is complete.
+                        // A file from before 3.1 has none of these, and the first gauge and panel stand.
+                        case "Instruments":a.Known.Clear();break;
+                        case "ControlPanel":case "ForceGauge":case "NotUsed":a.Known.Read(k,v);break;
                     }
                 }
             } catch(IOException){} catch(UnauthorizedAccessException){}
@@ -94,6 +99,8 @@ namespace BenchTrace {
                 put("TravelFromSpeed",Flag(View.Speed));put("WholeRun",Flag(View.All));put("Minutes",Format.N(View.Minutes));
                 put("X",X.ToString(Format.Inv));put("Y",Y.ToString(Format.Inv));put("W",W.ToString(Format.Inv));put("H",H.ToString(Format.Inv));
                 put("Maximized",Flag(Maximized));
+                put("Instruments","1");
+                foreach(var line in Known.Lines())put(line.Key,line.Value);
                 System.IO.File.WriteAllText(File,sb.ToString(),new UTF8Encoding(false));
             } catch(IOException){} catch(UnauthorizedAccessException){}
         }
@@ -316,6 +323,106 @@ namespace BenchTrace {
             if(info==null)return;
             int n=0;foreach(var cb in checks)if(cb!=null&&cb.Checked)n++;
             info.ForeColor=SystemColors.ControlText;info.Text=n+(n==1?" column selected":" columns selected");
+        }
+    }
+
+    // Which Mark-10 device is the force gauge and which is the stand's control panel.
+    sealed class InstrumentsForm:Dialog {
+        // Only what the user changed is kept, in order. It is applied to the live list on OK, so
+        // whatever the instrument threads learned or withdrew while the dialog was open stands.
+        public readonly List<KeyValuePair<string,Role>> Changes=new List<KeyValuePair<string,Role>>();
+        readonly Roster live;
+        Roster Result;
+        readonly Func<Dictionary<string,string>> present;
+        readonly ListView list=new ListView();
+        readonly Button asGauge,asPanel,unused;
+        readonly Timer watch=new Timer();
+        string shown="";
+        // Asked before a device is given the gauge role, because gauge queries are then sent to it.
+        // The tests answer in its place.
+        public static Func<IWin32Window,string,bool> Confirm=AskUser;
+        static bool AskUser(IWin32Window owner,string usb) {
+            if(Quiet.On)return true;
+            return MessageBox.Show(owner,"Use the Mark-10 device with serial number "+usb+" as the force gauge?\n\n"+
+                "The number should match the serial number on the gauge's label. "+App.Name+" will send this device gauge queries, so it must not be the test stand's control panel.",
+                App.Name,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)==DialogResult.OK;
+        }
+        public InstrumentsForm(Roster known,Func<Dictionary<string,string>> connected):base(App.Name+" instruments",640,404) {
+            live=known;Result=known.Copy();present=connected;
+            Note(App.Name+" talks only to the Mark-10 devices that have a role here, and tells them apart by serial number. It reads them and never commands the stand.",16,12,608,34);
+            Put(list,16,52,608,138);
+            list.View=System.Windows.Forms.View.Details;list.FullRowSelect=true;list.HideSelection=false;list.MultiSelect=false;
+            list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
+            float k;using(Graphics screen=Graphics.FromHwnd(IntPtr.Zero))k=screen.DpiX/96f;
+            string[] titles={"Serial number","Role","Gauge model","Connection"};int[] widths={140,150,130,160};
+            for(int i=0;i<4;i++)list.Columns.Add(titles[i],(int)(widths[i]*k));
+            asGauge=Put(new Button(),16,198,170,26,"Use as the force gauge");
+            asPanel=Put(new Button(),194,198,176,26,"Use as the control panel");
+            unused=Put(new Button(),378,198,100,26,"Do not use");
+            Heading("To change the gauge",16,242,400);
+            var steps=Put(new Label(),16,264,608,84,"Connect the new gauge and switch it on. Leave it on its measurement screen in real-time mode with signed output, "+
+                "with its baud rate at 115,200. Select it in the list, then Use as the force gauge. "+App.Name+" reads the model from the gauge.\n\n"+
+                "A gauge set up before is recognised as soon as it is connected. Connect one gauge at a time.");
+            steps.UseMnemonic=false;
+            Button ok,cancel;Buttons(out ok,out cancel);ok.DialogResult=DialogResult.OK;
+            asGauge.Click+=delegate{Give(Role.Gauge);};asPanel.Click+=delegate{Give(Role.Panel);};unused.Click+=delegate{Give(Role.NotUsed);};
+            list.SelectedIndexChanged+=delegate{Enable();};
+            watch.Interval=700;
+            watch.Tick+=delegate{if(Signature()!=shown)Fill();};
+            Shown+=delegate{watch.Start();};
+            Fill();
+            Finish();
+        }
+        protected override void Dispose(bool disposing){if(disposing)watch.Dispose();base.Dispose(disposing);}
+        public void Choose(string usb,Role role){Changes.Add(new KeyValuePair<string,Role>(usb,role));}
+        public void Apply(){foreach(var change in Changes)live.Set(change.Key,change.Value);}
+        string Signature() {
+            var parts=new List<string>{"roles "+live.Version};
+            foreach(var item in present())parts.Add(item.Key+"="+item.Value);
+            parts.Sort(StringComparer.OrdinalIgnoreCase);
+            return String.Join(";",parts);
+        }
+        string Selected {get{return list.SelectedItems.Count>0?(string)list.SelectedItems[0].Tag:"";}}
+        // The gauges and the control panel that are set up, then whatever else is connected.
+        void Fill() {
+            var here=present();string keep=Selected;shown=Signature();
+            Result=live.Copy();
+            foreach(var change in Changes)Result.Set(change.Key,change.Value);
+            var all=new List<string>();
+            Action<string> add=delegate(string usb){if(usb!=""&&!all.Exists(x=>String.Equals(x,usb,StringComparison.OrdinalIgnoreCase)))all.Add(usb);};
+            foreach(GaugeId g in Result.Gauges())add(g.Usb);
+            add(Result.Panel);
+            var others=new List<string>(here.Keys);others.Sort(StringComparer.OrdinalIgnoreCase);
+            foreach(string usb in others)add(usb);
+            list.BeginUpdate();list.Items.Clear();
+            foreach(string usb in all) {
+                Role role=Result.Of(usb);GaugeId g=Result.Gauge(usb);string port;
+                var row=new ListViewItem(usb){Tag=usb};
+                row.SubItems.Add(role==Role.Gauge?"Force gauge":role==Role.Panel?"Control panel":role==Role.NotUsed?"Not used":"New, no role yet");
+                row.SubItems.Add(g==null?"":g.Proven?g.Model:"Not read yet");
+                row.SubItems.Add(here.TryGetValue(usb,out port)?"Connected, "+port:"Not connected");
+                list.Items.Add(row);
+                if(usb==keep)row.Selected=true;
+            }
+            list.EndUpdate();
+            Enable();
+        }
+        void Enable() {
+            string usb=Selected;Role role=Result.Of(usb);
+            asGauge.Enabled=usb!=""&&role!=Role.Gauge;asPanel.Enabled=usb!=""&&role!=Role.Panel;unused.Enabled=usb!=""&&role!=Role.NotUsed;
+        }
+        void Give(Role role) {
+            string usb=Selected;
+            if(usb=="")return;
+            if(role==Role.Gauge&&!Confirm(this,usb))return;
+            if(role==Role.Panel&&!Quiet.On) {
+                string old=Result.Panel;
+                string text="Use the Mark-10 device with serial number "+usb+" as the test stand's control panel?\n\n"+
+                    App.Name+" asks this device for the crosshead position and sends it nothing else."+
+                    (old!=""?"\n\nThe control panel set up now, "+old+", will no longer be used.":"");
+                if(MessageBox.Show(this,text,App.Name,MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+            }
+            Choose(usb,role);Fill();
         }
     }
 

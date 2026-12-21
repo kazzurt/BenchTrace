@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly:AssemblyTitle("BenchTrace")]
 [assembly:AssemblyDescription("Mark-10 force and crosshead travel recorder")]
 [assembly:AssemblyProduct("BenchTrace")]
-[assembly:AssemblyVersion("3.0.0.0")]
-[assembly:AssemblyFileVersion("3.0.0.0")]
+[assembly:AssemblyVersion("3.1.0.0")]
+[assembly:AssemblyFileVersion("3.1.0.0")]
 
 namespace BenchTrace {
     // What outlives a window. The instruments and the recording belong to the session,
@@ -28,11 +28,13 @@ namespace BenchTrace {
         public bool Reopen;                       // the window asked to be replaced after repeated faults
         public Session(AppSettings settings,Devices device=null) {
             Settings=settings;
-            Device=device??new Devices(settings.Folder);
+            Device=device??new Devices(settings.Folder,settings.Known);
+            Settings.Known=Device.Known;        // one list of instruments, saved with the settings
         }
     }
     sealed class Notice {
         public string Text="",A="",B="";
+        public string Key="";                     // what a notice is about. It goes when that is no longer so
         public bool NeedsIdle;                    // its actions cannot run during a recording
         public Action OnA,OnB;
     }
@@ -73,7 +75,12 @@ namespace BenchTrace {
         readonly float scale;
         Frame frame;
         ToolStripMenuItem startItem,exportItem,printItem,runFolderItem,holdItem,zeroItem,meanItem,measuredItem,speedItem,setupItem,columnsItem,openItem,
-            csvItem,workbookItem,reportItem,recoverItem;
+            csvItem,workbookItem,reportItem,recoverItem,instrumentsItem;
+        readonly HashSet<string> asked=new HashSet<string>();
+        string awaited="";                        // a device just given the gauge role, until it has named itself
+        bool toldTwo;
+        int rosterVersion;
+        double watched;
         readonly ToolStripMenuItem[] modeItems=new ToolStripMenuItem[3];
         bool working,closing,forced,pan,editing,dirty=true,wasBusy,loadingNotes;
         int paintFaults,timerFaults;
@@ -91,6 +98,7 @@ namespace BenchTrace {
 
         public MainWindow(Session s) {
             session=s;settings=s.Settings;device=s.Device;view=settings.View;
+            rosterVersion=device.Known.Version;
             Text=App.Name;Icon=Brand.Icon;
             SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
             AutoScaleMode=AutoScaleMode.None;BackColor=Theme.Surface;KeyPreview=true;
@@ -153,6 +161,7 @@ namespace BenchTrace {
                     if(wasBusy&&!busy)RunFinished();
                     wasBusy=busy;
                     if(closing&&!working&&!busy){paintTimer.Stop();Close();return;}
+                    if(Devices.Now-watched>.5){watched=Devices.Now;WatchInstruments();}
                     if(dirty||device.Active||Devices.Now-refreshed>.45)Invalidate();
                     timerFaults=0;
                 } catch(Exception ex){Fail(ex,"timer",ref timerFaults);}
@@ -238,6 +247,8 @@ namespace BenchTrace {
             csvItem=Item(written,"Measurement &table (CSV)",Keys.None,delegate{settings.Out.Csv=!settings.Out.Csv;});
             workbookItem=Item(written,"&Excel workbook",Keys.None,delegate{settings.Out.Workbook=!settings.Out.Workbook;});
             reportItem=Item(written,"One-page &report (PDF)",Keys.None,delegate{settings.Out.Report=!settings.Out.Report;});
+            instrumentsItem=Item(tools,"&Instruments…",Keys.None,Instruments);
+            tools.DropDownItems.Add(new ToolStripSeparator());
             tools.DropDownItems.Add(written);
             Item(tools,"Change the &data folder…",Keys.None,ChooseFolder);
             tools.DropDownItems.Add(new ToolStripSeparator());
@@ -255,7 +266,7 @@ namespace BenchTrace {
                 startItem.Enabled=!working&&!device.Finishing&&!device.Starting&&(device.Active||device.Gauge.Healthy);
                 openItem.Enabled=idle;exportItem.Enabled=idle&&r!=null;printItem.Enabled=idle&&r!=null;
                 runFolderItem.Enabled=r!=null&&RunFolder(r)!="";
-                setupItem.Enabled=idle;columnsItem.Enabled=idle;recoverItem.Enabled=idle;
+                setupItem.Enabled=idle;columnsItem.Enabled=idle;recoverItem.Enabled=idle;instrumentsItem.Enabled=idle;
                 for(int i=0;i<3;i++)modeItems[i].Checked=view.Mode==i;
                 holdItem.Checked=view.Held;holdItem.Enabled=r!=null;zeroItem.Checked=view.Zero;meanItem.Checked=view.Mean;
                 measuredItem.Checked=!view.Speed;speedItem.Checked=view.Speed;
@@ -390,6 +401,8 @@ namespace BenchTrace {
                 if(r!=null){f.Specimen=r.Info.Specimen;f.Operator=r.Info.Operator;}
             }
             data.Gauge=device.Gauge.Display;data.GaugeOk=device.Gauge.Healthy;
+            // With gauges that can be changed, the band says which one is answering.
+            if(data.GaugeOk){GaugeId answering=device.Using;if(answering!=null)data.Gauge=answering.Model+" · "+data.Gauge;}
             data.Panel=device.Panel.Display;data.PanelOk=device.Panel.Healthy;
             lock(device.Gauge)data.GaugeNow=device.Gauge.Healthy?device.Gauge.Last:double.NaN;
             lock(device.Panel)data.PanelNow=device.Panel.Healthy?device.Panel.Last:double.NaN;
@@ -579,6 +592,54 @@ namespace BenchTrace {
         }
         RectangleF TargetBox(ActionId id){return board.Box(id);}
         void ShowHelp(){using(var h=new HelpForm())h.ShowDialog(this);}
+        public string NoticeText {get{return notices.Count>0?notices[0].Text:"";}}
+        void Instruments() {
+            if(working||device.Busy)return;
+            using(var form=new InstrumentsForm(device.Known,delegate{return device.Present;})) {
+                if(form.ShowDialog(this)!=DialogResult.OK)return;
+                int before=device.Known.Version;
+                form.Apply();
+                if(device.Known.Version!=before)device.Status="Instruments changed.";
+            }
+        }
+        // Saves a change of instruments, passes on what the instrument threads have to say, and
+        // asks once about each connected Mark-10 device that has no role. Nothing is sent to such a device.
+        void WatchInstruments() {
+            int version=device.Known.Version;
+            if(version!=rosterVersion){rosterVersion=version;settings.Save();dirty=true;}
+            // Two gauges at once: neither is used, and the bar says why for as long as it is so.
+            bool two=device.Gauge.Label=="Two gauges";
+            if(two&&!toldTwo) {
+                Push(new Notice{Key="two",Text=device.Gauge.Detail});
+                // The status bar must not go on naming a gauge that is no longer in use.
+                if(device.Status.StartsWith("The force gauge is now")||device.Status.StartsWith("Reading the new gauge"))device.Status="";
+            }
+            if(!two&&notices.RemoveAll(n=>n.Key=="two")>0)dirty=true;
+            toldTwo=two;
+            if(awaited!="") {
+                GaugeId g=device.Known.Gauge(awaited);
+                if(g==null||two){if(two)device.Status="";awaited="";}
+                else if(g.Proven){device.Status="The force gauge is now "+g.Name+".";awaited="";dirty=true;}
+            }
+            string note;
+            while((note=device.TakeNote())!=null)Push(new Notice{Text=note,A="Instruments…",OnA=Instruments,NeedsIdle=true});
+            var fresh=device.Unassigned();
+            if(notices.RemoveAll(n=>n.Key.StartsWith("new:")&&!fresh.Contains(n.Key.Substring(4)))>0)dirty=true;
+            asked.RemoveWhere(usb=>!fresh.Contains(usb));
+            foreach(string usb in fresh) {
+                if(!asked.Add(usb))continue;
+                string id=usb;
+                Push(new Notice{Key="new:"+id,Text="New Mark-10 device, serial "+id+". Is it a force gauge?",
+                    A="Use as the force gauge",B="Not a gauge",NeedsIdle=true,
+                    OnA=delegate{UseAsGauge(id);},OnB=delegate{device.Known.Set(id,Role.NotUsed);}});
+            }
+        }
+        void UseAsGauge(string usb) {
+            // Declined: ask again at the next look, so the question is not lost.
+            if(!InstrumentsForm.Confirm(this,usb)){asked.Remove(usb);return;}
+            device.Known.Set(usb,Role.Gauge);awaited=usb;
+            device.Status="Reading the new gauge.";
+        }
         void ConnectionDetails() {
             MessageBox.Show(this,"Gauge\n"+device.Gauge.Detail+"\n\nTravel controller\n"+device.Panel.Detail,App.Name+" connections",MessageBoxButtons.OK,MessageBoxIcon.Information);
         }

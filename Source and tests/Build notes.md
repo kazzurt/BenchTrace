@@ -1,5 +1,68 @@
 # BenchTrace build and verification
 
+## Version 3.1, December 21, 2026 (Claude)
+
+Version 3.1 lets the lab change the force gauge without a new build. Version 3.0 accepted one gauge and one control panel, M5-50 serial 3927403 and control panel 4194239, fixed in `Devices.cs`. The request was to let the lab technicians swap the gauge for another model with another serial number.
+
+Kurt reported on 21 December 2026 that version 3.0 was installed on the lab computer with the README's steps and works there. PowerShell did not find `git` after the Git installation until its program list was reloaded; the README now gives that line. I have not seen the lab computer.
+
+Published on 21 December 2026 with the tag `v3.1.0`. The 3.0 commit of 18 December carries the tag `v3.0.0`, so the lab computer can return to it.
+
+### What changed from 3.0
+
+- **Instruments have roles.** `Roster` in `Devices.cs` holds which Mark-10 USB devices are force gauges, which one is the control panel and which are not to be used, by the serial number in their USB identity. It is saved per Windows user in `settings.txt` as an `Instruments=1` line followed by `ControlPanel=`, `ForceGauge=` and `NotUsed=` lines. A new installation, and a settings file written by 3.0, start with the M5-50 and the control panel, so the update needs no action at the bench.
+- **A device with no role is never written to.** Detection now lists every Mark-10 USB device (`USB\VID_10C4&PID_83AA`). For one that has no role the window shows a yellow bar: "New Mark-10 device, serial …. Is it a force gauge?" with Use as the force gauge and Not a gauge. Use as the force gauge asks for confirmation and names the serial number, because gauge queries are then sent to that device.
+- **A gauge names itself.** The last word of its answer to `RM` is taken as the model and of its answer to `RS` as the serial number. For a device that has not named itself before, the model has to start with M and a digit, as in M5-50, before `RS` is asked, and the serial number likewise before `LIST`. The two are stored once the gauge has also returned a settings list, and every later connection must give the same two answers. If it does not, the connection reports "Unexpected gauge identity" and asks nothing more. For the M5-50 this is the check 3.0 made.
+- **A device that does not answer as a gauge loses the role.** A device given the gauge role that has not yet named itself gets three connections. After the third failure the role is removed and a bar says so. A device that is already sending data when it is connected is sent nothing at all, since stopping its output would mean writing to it before it had named itself. A gauge that has not named itself is not saved with the settings, so after a restart the question is asked again.
+- **Every write is checked against the role.** The two instrument threads write through `Guarded`, which sends a command only while the device still has the role the connection was opened for. The check and the write happen under a lock that every change of roles also takes, so a role cannot change between them. Detection looks again at once when a role changes. `Begin` refuses a run unless the gauge link's device has the gauge role.
+- **One gauge at a time.** With two known gauges connected neither is used and a bar names both.
+- **A recording keeps its gauge.** While a run is active, detection leaves the gauge alone whatever else is plugged in.
+- **Tools, Instruments** lists every device with its role, model and connection, and sets the roles, including the control panel's. OK applies only what the user changed, so what the instrument threads learned or withdrew while the dialog was open stands.
+- **The band shows the model** of the gauge that is answering, next to its COM port.
+- **Run records.** The model and serial number in a run's files are the ones the gauge reported. `Instruments.txt` records the control panel in use where 3.0 wrote a constant.
+- **The live test** (`BenchChecks.exe --live`) uses the instruments set up for the Windows account that runs it.
+- **Documents.** The README has the reload line for step 3, a section on changing the gauge and a section on how a change to the program is made. The quick start has a section on changing the gauge.
+
+### Evidence
+
+The record of the build is [BenchTrace 3.1 build and test record.txt](<Verification/BenchTrace 3.1 build and test record.txt>). All 103 checks ran on simulated instruments: the 89 of version 3.0 and fourteen new ones.
+
+- A new device is listed, and nothing is written to it for two seconds while it has no role.
+- Given the gauge role, a simulated M5-100 was asked `RM`, `RS`, `LIST` and `?C` in that order, named itself, and a run recorded from it carries `M5-100` and its serial number in `Instruments.txt` and after loading the run again.
+- A gauge and a control panel that lose their role are sent nothing more, counted from the moment the role is removed.
+- The first gauge is recognised again when it is plugged back in, and is not listed as new.
+- With both gauges connected neither is written to, and the message names both.
+- A known gauge that answers with another model is asked only `RM`, and one that answers with another serial number only `RM` and `RS`.
+- A device that answers every command with a travel reading loses the gauge role after three connections, having been sent `RM` three times and nothing else. A device that is already sending force readings loses it having been sent nothing.
+- In the real window: the question appears, and nothing is sent to the device while it is open or after the confirmation is declined. The question then comes back, accepting it makes the device the gauge, the settings file holds it with the first gauge and the control panel, and a second gauge plugged in brings up the two-gauge message. The confirmation was answered by the test, so the message box itself was not shown.
+- The roles survive a save and load of the settings. A settings file from 3.0 gives the first gauge and control panel, a gauge taken off the list stays off, and a gauge that never named itself is not saved.
+- OK in the Instruments dialog keeps a model learned, and a role withdrawn, while the dialog was open.
+- The suite passed three times running: twice before the last change, which only clears a status-bar text, and once on the final source. One run before those stopped in the window check that 3.0 already had: the report took over four seconds to print, and the check pressed Start run at a moment when it was unavailable. The check now waits for the gauge. The program behaves as in 3.0 here: when saving a run takes more than five seconds, Start run stays unavailable for up to two seconds more, until the gauge has answered again.
+- `BenchTrace.exe` 3.1.0.0 was started on this PC with nothing connected, stayed responsive, showed NO GAUGE, closed normally and wrote the three instrument lines to this account's settings.
+- The update was run as the lab will run it. The published 3.0 Setup, taken from the repository with its hash matching the 3.0 record, installed 3.0.0. The 3.1 Setup run over it left `BenchTrace.exe` 3.1.0.0, identical to the built program, with the uninstall entry reading 3.1.0. `BenchTrace.exe --uninstall /quiet` then removed the program, the entry and the Start menu shortcut. This ran in the agent's own session with `/quiet /nodesktop`, so the Update button itself was not pressed.
+
+### Independent review
+
+An agent that did not write the change read it against seven rules: nothing is written to a device without a role; the control panel is sent only `x`; a gauge whose identity does not match is asked nothing more; a device that never names itself gets three connections; a recording is not disturbed by another device; a settings file from 3.0 behaves as before; no exception escapes a thread. It found four defects, all fixed in this build.
+
+1. OK in the Instruments dialog put back the list as it stood when the dialog opened. A model learned meanwhile was erased, and a role withdrawn meanwhile came back with three fresh tries. The dialog now applies only the user's own changes.
+2. For up to a second and a half after a role changed, the instrument threads still acted on the old roles: `x` could go to a control panel that had just lost the role, and the rest of a gauge query sequence to a device that had just been made the control panel. Every write now goes through `Guarded`, and detection looks again at once.
+3. A device that was already sending data was shown as ready without being identified, and Start would have sent it `AOUT0` first. A device that has not named itself is now sent nothing while it is sending.
+4. Any answer of two words passed as a model, so a device that answered with a reading was also sent `RS` and `LIST`. A new device's model now has to start with M and a digit, and its serial number has to look like one.
+
+The reviewer also showed that five checks could pass while their claims were false. They were tightened: writes are counted from the moment a role is removed, a serial-number mismatch is tested, the imposter answers instead of staying silent, a device that is already sending is tested, and the confirmation is declined once before it is accepted.
+
+The reviewer then read the fixes and confirmed all four, and that the first, second and fourth rules now hold. Two points from that second reading were changed afterwards and were tested by the suite but not reviewed again: the model rule was tightened from "a letter and a digit" to "M and a digit", and writes got a lock of their own so that a stalled USB write cannot hold up the screen.
+
+### Not yet verified in 3.1
+
+- **3.1 has not been run on the instruments.** They are on the lab computer. After the update there, the M5-50 should reach READY with no question asked, and `Build.ps1 -TestOnly -LiveTest` should pass as it did for 3.0.
+- **No second gauge has been connected.** Four things are assumed about another Mark-10 gauge: that it answers `RM` and `RS` with a label followed by the value, as the M5-50 does; that its model starts with M and a digit; that its `LIST` answer has the same fields; and that the serial number in its USB identity is the one on its label. If one of the first three does not hold, BenchTrace says the device did not answer as a gauge and stops using it.
+- **A new gauge whose automatic output is already on** is refused with a message. How that output is switched off at the gauge was not looked up.
+- **What the stand's control panel does with anything other than `x` is not known here.** The program never sends it anything else, and a new device receives gauge queries only after a person has confirmed that it is a gauge.
+- The screen shows force in newtons to two decimal places whatever the gauge's capacity. The first-drop limits are in newtons and were chosen with the M5-50.
+- Everything listed as not yet verified for 3.0 below.
+
 ## Version 3.0, December 18, 2026 (Claude)
 
 Version 3.0 is a rebuild of the interface on the 2.1 acquisition code, with protection for the recording, run identity, an Excel workbook, a one-page report, remembered settings and an installer. The product facts are in [PRODUCT.md](<../PRODUCT.md>) and the visual system in [DESIGN.md](<../DESIGN.md>). The 2.1 source and program are kept in `Verification/BenchTrace 2.1 before menu crash fix`.
@@ -34,7 +97,7 @@ The simulated tests open windows off screen and do not take the keyboard focus. 
 | File | Contents |
 | --- | --- |
 | Analysis.cs | Version, run identity (`RunInfo`), analysis options, the run model, peaks and the first-drop search |
-| Devices.cs | USB discovery, the gauge and controller threads, start and stop. Inherited from 2.1 |
+| Devices.cs | The instrument roles (`Roster`, since 3.1), USB discovery, the gauge and controller threads, start and stop. The threads are inherited from 2.1 |
 | Files.cs | Raw recorder, loader, the typed measurement table, export, interrupted-run recovery |
 | PlotData.cs | View state and the reduced point set for display |
 | Theme.cs | Palette and the drawing helper (`Canvas`) |

@@ -4,7 +4,7 @@ using System.Globalization;
 
 namespace BenchTrace {
     static class App {
-        public const string Name="BenchTrace", Version="3.0.0";
+        public const string Name="BenchTrace", Version="3.1.0";
         public static string Title {get{return Name+" "+Version;}}
     }
     // Who and what a run was. Saved beside the raw logs when the run starts, so an
