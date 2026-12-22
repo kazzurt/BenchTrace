@@ -4,7 +4,12 @@ using System.Globalization;
 
 namespace BenchTrace {
     static class App {
-        public const string Name="BenchTrace", Version="3.1.0";
+#if OLDVERSION
+        // A trial build that believes it is older, to try the update on the real network. Never published.
+        public const string Name="BenchTrace", Version="3.1.99";
+#else
+        public const string Name="BenchTrace", Version="3.2.0";
+#endif
         public static string Title {get{return Name+" "+Version;}}
     }
     // Who and what a run was. Saved beside the raw logs when the run starts, so an

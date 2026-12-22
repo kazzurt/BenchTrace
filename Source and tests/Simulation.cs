@@ -302,6 +302,61 @@ namespace BenchTrace {
                 throw new Exception("The new gauge was not set up from the window. Step "+step+", faults "+faults+", answers "+answers);
             Console.WriteLine("PASS  The window asks about a new device and sends it nothing while the question is open or declined. Accepting makes it the gauge and saves it, and a second gauge is refused with a message");
         }
+        // The offer of a newer version in the real window, and the one click that installs it.
+        // The network and the program file are stand-ins. The offer arrives during a recording.
+        public static void UpdateOffer(string folder,string data) {
+            var rig=new VirtualRig{AutoOutput=false,Available=true};
+            var settings=AppSettings.Load(Path.Combine(data,"settings.txt"));
+            settings.DataFolder=data;settings.Specimen="UPD-01";
+            var device=new Devices(data,rig.List,rig.Connect,settings.Known);
+            var session=new Session(settings,device){Hidden=true};
+            Faults.Override=Path.Combine(data,"Fault log");
+            string program=Path.Combine(data,"BenchTrace.exe");
+            File.WriteAllText(program,"the program in use");
+            byte[] fresh=File.ReadAllBytes(System.Reflection.Assembly.GetExecutingAssembly().Location);
+            var release=new Release{Version=App.Version,Hash=Updater.Sha256(fresh),Notes="Faster saving."};
+            int step=0,fetched=0;Exception failure=null;double deadline=Devices.Now+50,mark=0;string run="";
+            ThreadExceptionEventHandler onFault=delegate(object o,ThreadExceptionEventArgs e){if(failure==null)failure=e.Exception;Application.ExitThread();};
+            Application.ThreadException+=onFault;
+            var fetch=Updater.Fetch;var self=Updater.Self;
+            Updater.Fetch=delegate(string url){fetched++;if(url!=release.Url)throw new IOException("Unexpected address "+url);return fresh;};
+            Updater.Self=delegate{return program;};
+            session.Tick=delegate(MainWindow w) {
+                if(failure!=null)return;
+                if(Devices.Now>deadline){failure=new Exception("The update test timed out at step "+step+". "+device.Status);Application.ExitThread();return;}
+                Run r=device.Current;
+                switch(step) {
+                    case 0:
+                        if(!device.Gauge.Healthy||w.NoticeText!="")break;
+                        Client(w).Dispose();      // an off-screen window is painted only when a picture of it is taken, and it acts only once it has been
+                        w.Act(ActionId.Start);step=1;break;
+                    case 1:
+                        if(!device.Active||r==null||r.Count<60)break;
+                        session.Offer=release;mark=Devices.Now;step=2;break;
+                    case 2:
+                        // A newer version found while a run is recording is not put on screen.
+                        if(Devices.Now-mark<1.5)break;
+                        if(w.NoticeText!=""||!device.Active)throw new Exception("The offer appeared during a recording");
+                        w.Act(ActionId.Start);step=3;break;
+                    case 3:
+                        if(device.Busy||!w.NoticeText.Contains("is available"))break;
+                        if(fetched!=0||File.Exists(program+".new"))throw new Exception("Something was downloaded before the update was selected");
+                        run=Path.Combine(r.Dir,Files.RawName);
+                        Save(Client(w),folder,"Window update available");
+                        w.Act(ActionId.NoticeA);step=4;break;
+                }
+            };
+            int faults;
+            try {
+                device.Monitor();
+                faults=Program.Run(session);     // the window closes by itself once the new program is in place
+            } finally {Updater.Fetch=fetch;Updater.Self=self;Application.ThreadException-=onFault;session.Tick=null;Faults.Override="";}
+            if(failure!=null)throw new Exception("Update test failed at step "+step+": "+failure.Message,failure);
+            if(step!=4||faults!=0||fetched!=1||session.Restart!=program||session.Open!=run||!File.Exists(run)||Updater.Sha256(File.ReadAllBytes(program))!=release.Hash||
+                File.ReadAllText(program+".old")!="the program in use"||File.Exists(program+".new")||!device.Closed||rig.Unsafe)
+                throw new Exception("The update was not installed from the window. Step "+step+", faults "+faults+", restart '"+session.Restart+"', open '"+session.Open+"'");
+            Console.WriteLine("PASS  A newer version found during a recording is offered only once the run is saved, and nothing is downloaded until Update now is selected. The checked program is then put in place, the earlier one is kept beside it, and the window closes naming the program to start and the run to open again");
+        }
         // Regression test for the December 18, 2026 crashes. Opens menus invisibly and
         // closes them for every reason Windows Forms reports.
         public static void MenuLifetime() {

@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly:AssemblyTitle("BenchTrace")]
 [assembly:AssemblyDescription("Mark-10 force and crosshead travel recorder")]
 [assembly:AssemblyProduct("BenchTrace")]
-[assembly:AssemblyVersion("3.1.0.0")]
-[assembly:AssemblyFileVersion("3.1.0.0")]
+[assembly:AssemblyVersion("3.2.0.0")]
+[assembly:AssemblyFileVersion("3.2.0.0")]
 
 namespace BenchTrace {
     // What outlives a window. The instruments and the recording belong to the session,
@@ -26,6 +26,10 @@ namespace BenchTrace {
         public string SavedNotes="";
         public bool AnalysisDirty;
         public bool Reopen;                       // the window asked to be replaced after repeated faults
+        public volatile Release Offer;            // a newer version found in the repository
+        public string Restart="";                 // the program to start once this one has closed, after an update
+        public string Open="";                    // the run to open again there
+        public bool Tidy;                         // the first window removes what an update left behind
         public Session(AppSettings settings,Devices device=null) {
             Settings=settings;
             Device=device??new Devices(settings.Folder,settings.Known);
@@ -35,6 +39,7 @@ namespace BenchTrace {
     sealed class Notice {
         public string Text="",A="",B="";
         public string Key="";                     // what a notice is about. It goes when that is no longer so
+        public bool Low;                          // an offer to update or install: it waits behind every other notice
         public bool NeedsIdle;                    // its actions cannot run during a recording
         public Action OnA,OnB;
     }
@@ -75,7 +80,9 @@ namespace BenchTrace {
         readonly float scale;
         Frame frame;
         ToolStripMenuItem startItem,exportItem,printItem,runFolderItem,holdItem,zeroItem,meanItem,measuredItem,speedItem,setupItem,columnsItem,openItem,
-            csvItem,workbookItem,reportItem,recoverItem,instrumentsItem;
+            csvItem,workbookItem,reportItem,recoverItem,instrumentsItem,updateItem,lookItem,installItem;
+        bool offered,restarting;
+        int tidy;
         readonly HashSet<string> asked=new HashSet<string>();
         string awaited="";                        // a device just given the gauge role, until it has named itself
         bool toldTwo;
@@ -153,6 +160,8 @@ namespace BenchTrace {
                 if(session.OpenPath!=""){string path=session.OpenPath;session.OpenPath="";LoadRun(path);}
                 if(!Directory.Exists(device.Folder))Push(new Notice{Text="The data folder "+device.Folder+" is not available. Choose another before recording.",A="Choose a folder",OnA=ChooseFolder});
                 FindInterrupted();
+                if(!session.Hidden)OfferInstall();
+                if(session.Tidy)tidy=60;
             };
             paintTimer.Interval=40;
             paintTimer.Tick+=delegate {
@@ -161,7 +170,7 @@ namespace BenchTrace {
                     if(wasBusy&&!busy)RunFinished();
                     wasBusy=busy;
                     if(closing&&!working&&!busy){paintTimer.Stop();Close();return;}
-                    if(Devices.Now-watched>.5){watched=Devices.Now;WatchInstruments();}
+                    if(Devices.Now-watched>.5){watched=Devices.Now;WatchInstruments();WatchUpdate();}
                     if(dirty||device.Active||Devices.Now-refreshed>.45)Invalidate();
                     timerFaults=0;
                 } catch(Exception ex){Fail(ex,"timer",ref timerFaults);}
@@ -258,6 +267,10 @@ namespace BenchTrace {
             Item(help,"&Connection details",Keys.None,ConnectionDetails);
             Item(help,"Show the fault &log",Keys.None,OpenLog);
             help.DropDownItems.Add(new ToolStripSeparator());
+            updateItem=Item(help,"Check for &updates",Keys.None,CheckUpdates);
+            lookItem=Item(help,"Look for updates when "+App.Name+" &starts",Keys.None,delegate{settings.UpdateCheck=!settings.UpdateCheck;settings.Save();});
+            installItem=Item(help,"&Install on this computer",Keys.None,InstallHere);
+            help.DropDownItems.Add(new ToolStripSeparator());
             Item(help,"&About "+App.Name,Keys.None,delegate{using(var a=new AboutForm(device.Folder))a.ShowDialog(this);});
 
             EventHandler refresh=delegate {
@@ -267,6 +280,8 @@ namespace BenchTrace {
                 openItem.Enabled=idle;exportItem.Enabled=idle&&r!=null;printItem.Enabled=idle&&r!=null;
                 runFolderItem.Enabled=r!=null&&RunFolder(r)!="";
                 setupItem.Enabled=idle;columnsItem.Enabled=idle;recoverItem.Enabled=idle;instrumentsItem.Enabled=idle;
+                updateItem.Enabled=idle;lookItem.Checked=settings.UpdateCheck;
+                string doing;installItem.Visible=Installer.Offer(Updater.Self(),out doing)!="";installItem.Enabled=idle;
                 for(int i=0;i<3;i++)modeItems[i].Checked=view.Mode==i;
                 holdItem.Checked=view.Held;holdItem.Enabled=r!=null;zeroItem.Checked=view.Zero;meanItem.Checked=view.Mean;
                 measuredItem.Checked=!view.Speed;speedItem.Checked=view.Speed;
@@ -297,7 +312,13 @@ namespace BenchTrace {
             else device.Status="Enter a time window between 0.001 and 100000 minutes.";
             ResetMinutes();dirty=true;
         }
-        void Push(Notice n){notices.Add(n);dirty=true;}
+        // The first notice is the one on screen. An offer to update or install goes behind the
+        // others, so it never hides a message about a run or an instrument.
+        void Push(Notice n) {
+            int at=n.Low?-1:notices.FindIndex(x=>x.Low);
+            if(at<0)notices.Add(n);else notices.Insert(at,n);
+            dirty=true;
+        }
         void OpenLog(){OpenFolder(Faults.Folder);}
         void OpenFolder(string path) {
             try{Directory.CreateDirectory(path);Process.Start("explorer.exe","\""+path+"\"");}
@@ -328,16 +349,17 @@ namespace BenchTrace {
             try{if(IsHandleCreated)BeginInvoke(new Action(Close));}catch(InvalidOperationException){}
         }
         // Before the run on screen is replaced: offer to save what was changed in it.
-        void BeforeLeaving(Action then,Action cancelled=null) {
+        // mustSave: what follows closes the program, so a save that fails stops it. Its message is then on screen.
+        void BeforeLeaving(Action then,Action cancelled=null,bool mustSave=false) {
             Run shown=Displayed();
             if(!Changed(shown)||!CanSave(shown)||session.Hidden){then();return;}
             var answer=MessageBox.Show(this,"Save the changes to "+Path.GetFileName(shown.Dir)+" first?",App.Name,MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question);
-            if(answer==DialogResult.Yes)SaveChanges(then);
+            if(answer==DialogResult.Yes)SaveChanges(mustSave?(Action)delegate{if(Changed(Displayed())){if(cancelled!=null)cancelled();}else then();}:then);
             else if(answer==DialogResult.No)then();
             else if(cancelled!=null)cancelled();
         }
         protected override void OnFormClosing(FormClosingEventArgs e) {
-            if(forced){Remember();base.OnFormClosing(e);return;}
+            if(forced||restarting){Remember();base.OnFormClosing(e);return;}
             if(e.CloseReason==CloseReason.UserClosing && !closing && !device.Busy && !working && !session.Hidden) {
                 Run shown=Displayed();
                 if(Changed(shown)&&CanSave(shown)) {
@@ -593,6 +615,77 @@ namespace BenchTrace {
         RectangleF TargetBox(ActionId id){return board.Box(id);}
         void ShowHelp(){using(var h=new HelpForm())h.ShowDialog(this);}
         public string NoticeText {get{return notices.Count>0?notices[0].Text:"";}}
+        // A newer version is offered once per window, and not while a run is recording or saving.
+        void WatchUpdate() {
+            // The program this one replaced can only be deleted once it has stopped running.
+            if(tidy>0){tidy--;if(Updater.CleanUp(Updater.Self()))tidy=0;}
+            Release r=session.Offer;
+            if(r==null||offered||device.Busy||working)return;
+            offered=true;
+            notices.RemoveAll(n=>n.Key=="update");
+            Push(new Notice{Key="update",Low=true,Text=App.Name+" "+r.Version+" is available."+(r.Notes!=""?" "+r.Notes:""),A="Update now",B="Later",NeedsIdle=true,
+                OnA=delegate{UpdateNow(r);}});
+        }
+        void CheckUpdates() {
+            if(working||device.Busy)return;
+            ProcessFile("Looking for a newer version",delegate {
+                Release r;
+                try{r=Updater.Latest();}
+                catch(Exception e){string why=e.Message;return delegate{device.Status="Could not look for a newer version. "+why;};}
+                return delegate {
+                    if(!Updater.Newer(r)){device.Status="This is the newest version, "+App.Version+".";return;}
+                    session.Offer=r;offered=false;WatchUpdate();
+                    device.Status=App.Name+" "+r.Version+" is available.";
+                };
+            });
+        }
+        // Downloads the new program beside this one and checks it. Then, once anything typed in
+        // the meantime has been saved, it is given this program's name and the window closes.
+        // The entry point starts the new program and waits to see it come up.
+        void UpdateNow(Release r) {
+            if(working||device.Busy||closing){offered=false;return;}
+            string program=Updater.Self();
+            tidy=0;     // tidying up must not take the download that is about to be made
+            ProcessFile("Downloading "+App.Name+" "+r.Version,delegate {
+                try{Updater.Stage(r,program);}
+                catch(Exception e){string why=e.Message;return delegate{device.Status="";Push(new Notice{Text="The update was not installed. "+why});};}
+                return delegate {
+                    // Not used after all: the offer comes back.
+                    Action stop=delegate{Updater.Discard(program);offered=false;device.Status="";};
+                    if(closing||device.Busy){stop();return;}
+                    BeforeLeaving(delegate {
+                        if(closing||device.Busy||working){stop();return;}
+                        try{Updater.Swap(program,program+".new");}
+                        catch(Exception e){Updater.Discard(program);device.Status="";Push(new Notice{Text="The update could not be put in place. "+e.Message});return;}
+                        device.Status="Starting "+App.Name+" "+r.Version+".";
+                        CloseFor(program);
+                    },stop,true);
+                };
+            });
+        }
+        // Closes the window so that the entry point can start the given program. The run on screen is opened again there.
+        void CloseFor(string program) {
+            Run shown=Displayed();
+            session.Open=shown==null?"":shown.Source!=""?shown.Source:shown.Dir!=""?Path.Combine(shown.Dir,Files.RawName):"";
+            session.Restart=program;restarting=true;
+            Close();
+        }
+        // A copy that is not the installed one says so, unless it is meant to run where it is or was told not to ask.
+        void OfferInstall() {
+            if(!settings.InstallOffer||device.Busy)return;
+            string action,text=Installer.Offer(Updater.Self(),out action);
+            if(text!="")Push(new Notice{Low=true,Text=text+" It is running from "+Shorten(Path.GetDirectoryName(Updater.Self()))+".",A=action,B="Do not ask again",NeedsIdle=true,
+                OnA=InstallHere,OnB=delegate{settings.InstallOffer=false;settings.Save();}});
+        }
+        void InstallHere() {
+            if(working||device.Busy||closing)return;
+            BeforeLeaving(delegate {
+                if(closing||device.Busy||working)return;
+                try{Installer.InstallSelf(Updater.Self());}
+                catch(Exception e){Push(new Notice{Text=App.Name+" could not be installed. "+e.Message});return;}
+                CloseFor(Installer.Program);
+            },null,true);
+        }
         void Instruments() {
             if(working||device.Busy)return;
             using(var form=new InstrumentsForm(device.Known,delegate{return device.Present;})) {
@@ -903,8 +996,14 @@ namespace BenchTrace {
         [STAThread]
         static int Main(string[] args) {
             if(args.Length>0&&args[0]=="--uninstall")return Installer.Uninstall(args.Length>1&&args[1]=="/quiet");
-            bool first;
+            string verb=args.Length>0?args[0]:"";
+            bool first,updated=verb=="--updated";
             using(var one=new Mutex(true,InstanceName,out first)) {
+                // Started by the copy it replaces: that copy is still closing, so wait for it.
+                if(!first&&updated)try{first=one.WaitOne(30000);}catch(AbandonedMutexException){first=true;}
+                // An update or an installation without a window is refused while a copy is open.
+                if(verb=="--update")return first?Updater.Quiet():2;
+                if(verb=="--install")return first?Installer.Quiet(Application.ExecutablePath):2;
                 if(!first) {
                     // A copy with no window is finishing the last run's files after its window closed.
                     if(!ShowRunningCopy())MessageBox.Show(App.Name+" is still saving the last run.\n\nIt can be opened again as soon as that has finished.",App.Name,MessageBoxButtons.OK,MessageBoxIcon.Information);
@@ -912,8 +1011,13 @@ namespace BenchTrace {
                 }
                 Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-                var session=new Session(AppSettings.Load());
+                // The installed copy sees to its own shortcuts and its entry in Windows' list.
+                try{Installer.Register(Application.ExecutablePath);}catch(Exception e){Faults.Log(e,"registration");}
+                var session=new Session(AppSettings.Load()){Tidy=true};
                 if(args.Length>0&&File.Exists(args[0]))session.OpenPath=args[0];
+                if(updated&&args.Length>1&&File.Exists(args[1]))session.OpenPath=args[1];
+                if(updated)session.Device.Status=App.Name+" "+App.Version+" is now in use.";
+                if(session.Settings.UpdateCheck)Updater.Look(session);
                 Application.ThreadException+=delegate(object o,ThreadExceptionEventArgs e) {
                     Faults.Log(e.Exception,"interface");
                     session.Device.Status="An internal error was written to the fault log. "+(session.Device.Active?"The recording continues.":"");
@@ -924,6 +1028,21 @@ namespace BenchTrace {
                 try{Directory.CreateDirectory(session.Device.Folder);}catch(Exception){}
                 session.Device.Monitor();
                 Run(session);
+                if(session.Restart!=""&&session.Device.Closed) {
+                    // Hand over to the new program, which waits until this one has let go, and see
+                    // it come up. If Windows will not start it, the earlier program is put back.
+                    try{one.ReleaseMutex();}catch(ApplicationException){}
+                    bool restored;
+                    string problem=Updater.HandOver(session.Restart,session.Open,out restored);
+                    if(problem!="") {
+                        Faults.Log(new Exception(problem),"restart");
+                        MessageBox.Show("The new "+App.Name+" could not be started."+(restored?" The earlier version was put back and will open now.":
+                            " The earlier version is in the same folder as "+Path.GetFileName(session.Restart)+".old.")+"\n\n"+problem,
+                            App.Name,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                        // Started as a copy taking over, so that it waits for this one instead of saying a copy is already open.
+                        if(restored)try{Process.Start(session.Restart,Updater.Words(session.Open));}catch(Exception e){Faults.Log(e,"restart");}
+                    }
+                }
                 GC.KeepAlive(one);
                 return 0;
             }

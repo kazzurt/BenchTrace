@@ -1,5 +1,63 @@
 # BenchTrace build and verification
 
+## Version 3.2, December 22, 2026 (Claude)
+
+Version 3.2 makes BenchTrace update itself, and makes it one program file with no separate Setup.
+
+The first update of the lab computer, from 3.0 to 3.1 on 22 December 2026, did not go through. The README's update needed Git, the `BenchTrace source` folder and `BenchTrace Setup.exe`. PowerShell answered that the Setup file was not there, the folder was hard to find, and when it was found it held no Setup file. Git had already failed to be found after its own installation on 21 December. Kurt asked for an update that is easy and reliable, starting with this one. Why the Setup file was missing was not established: I have not seen the lab computer.
+
+Published on 22 December 2026 with the tag `v3.2.0`. Before it was published, Kurt ran the new install line on the lab computer. It fetched the program then on the main branch, 3.1.0, into the program folder and BenchTrace opened. That showed that the lab computer reaches the repository and that Windows there lets the downloaded program run.
+
+### What changed from 3.1
+
+- **The program updates itself.** When it starts, a background thread reads `latest.txt` from the repository's main branch: the newest version, the SHA-256 of its program and one line of notes. If the version is newer, the window shows a bar with Update now and Later. Help has Check for updates, and Look for updates when BenchTrace starts switches the look off. All of this is in `Updater.cs`.
+- **Update now** downloads `BenchTrace.exe` from that version's tag in the same repository, checks its hash against the list and its product name and version, and writes it beside the running program as `BenchTrace.exe.new`. Anything unsaved is then offered for saving. The running program is renamed to `BenchTrace.exe.old`, the new file takes the name, and the window closes. `Main` starts the new program with `--updated` and the run that was on screen, and waits to see it come up. If Windows will not start it, or it stops at once, the earlier program is put back under its name and started. The new program's first window deletes `.old`.
+- **Limits built in.** Only addresses under `https://raw.githubusercontent.com/kazzurt/BenchTrace/` are requested, a redirect is refused, the whole download has 45 seconds, and no sign-in is offered to a proxy. Nothing is downloaded before Update now is selected. The offer is not shown while a run is recording or being saved, and it waits behind every other notice.
+- **One program file.** `BenchTrace Setup.exe` and `Setup.cs` are gone. `BenchTrace.exe` placed in `%LOCALAPPDATA%\Programs\BenchTrace` registers itself each time it starts: the entry in Windows' list of installed apps, the Start menu shortcut and, the first time, a desktop shortcut. A copy run from another folder that has no `Recordings` folder beside it offers to install itself, and Help, Install on this computer does the same.
+- **Install, first update and repair are one PowerShell line** in the README. It downloads the program from the main branch into the program folder and starts it.
+- **For scripts.** `BenchTrace.exe --install` installs the copy it is run from, and `BenchTrace.exe --update` updates in place, both without a window. They return 0 when done, 1 when not, and 2 when a copy is open. `--uninstall` now also removes `.old` and `.new`.
+- **`Build.ps1`** no longer builds Setup. After building the program it writes `latest.txt` from the program's version and hash and the first line of `Release note.txt`. `-NetworkTest` fetches the published list and program and checks them. `-UpdateTrial` builds a copy that believes it is version 3.1.99 into `Verification/Update trial`, which is not published.
+- **The version number** is now in two places: `App.Version` in `Analysis.cs` and the assembly lines in `Program.cs`.
+- **Publishing order.** The tag is pushed before the branch, because installed copies fetch the program from the tag that `latest.txt` on the main branch names.
+
+### Evidence
+
+The record of the build is [BenchTrace 3.2 build and test record.txt](<Verification/BenchTrace 3.2 build and test record.txt>). All 115 checks ran on simulated instruments: the 103 of version 3.1 and twelve new ones.
+
+- The list is read, version numbers are compared as numbers, and a list without a proper version and hash is refused.
+- A checked download takes the program's place and the earlier program is kept beside it. A download with the wrong hash, or one that is not the version in the list, is not used and leaves nothing behind.
+- A swap that cannot finish leaves the program in use under its name. Tidying up never removes the only copy.
+- A new program that Windows refuses to start, and one that stops at once, are taken out again and the earlier program is put back. The stand-ins were a text file and a copy of `whoami.exe`.
+- In the real window, with a stand-in for the network: a newer version found during a recording is not shown until the run is saved, nothing is downloaded before Update now, and the window then closes naming the program to start and the run to open again.
+- With real programs on this PC: a copy started with `--updated` waited while the copy it replaces was open and showed its window 0.3 s after that copy closed. The published 3.1.0 was put in the program folder with the README's going-back line and its hash matched its record. `BenchTrace.exe --install` run from another folder replaced it with 3.2.0, identical to the build, and registered it with the entry reading 3.2.0 and both shortcuts. The installed copy's first window removed the earlier program. `--uninstall /quiet` removed everything. These ran in the agent's own session.
+- The updater's own download code fetched the published 3.1.0 program from the repository, and its hash matched the 3.1.0 record.
+
+### Independent review
+
+An agent that did not write the change read it against seven rules: nothing is downloaded or replaced without the user selecting it, and never during a recording; only the repository is asked and a tampered download never runs; a failed update leaves a working program under its normal name; the restart cannot leave two copies on the instruments or lose the run or the settings; a recording is never interrupted; no exception escapes; and nothing changes for someone who never updates. It confirmed the first, second, fifth and sixth as written. Its findings, all fixed in this build:
+
+1. Update now could close the program with edits unsaved, when the save failed or when notes were typed during the download. The save is now asked for after the download, and a failed save stops the update.
+2. The earlier program was deleted before the new one had shown it could start. It is now kept until the new program's first window, and put back if the new one will not start.
+3. Installing a copy overwrote the installed program in place, which an interruption could leave half written, and carried over the mark Windows puts on downloaded files. It now writes a new file and renames it.
+4. A rename that failed twice could leave no program under the normal name. Renames are retried, and tidying up gives a leftover the name when the program is missing.
+5. A stalled download had no overall limit. It now has 45 seconds, and closing the window during a download cancels the update.
+6. An unanswered offer hid messages about runs and instruments. Offers now wait behind them, and the install offer can be told not to ask again.
+7. A shortcut that could not be made kept the program off Windows' list. The list entry is written first.
+8. Windows credentials were offered to any proxy that asked. They no longer are.
+
+The reviewer then read the fixes and confirmed them, with three further points that were changed afterwards and tested by the suite but not reviewed again: putting the earlier program back now retries its renames, the program that is put back is started as a copy taking over so that it does not report a copy already open, and tidying up stops when a download begins.
+
+### Not yet verified in 3.2
+
+- **A real update over the network from one version to the next.** It needs a published version newer than the one running. It is tried with the trial copy once 3.2.0 is published.
+- **The install line on the lab computer**, and whether security software there leaves `BenchTrace.exe` alone. The programs are not code-signed. A program that downloads and replaces itself is something security software may object to.
+- **What the hand-over cannot see.** It waits for the new program to become idle, which shows that it started, not that its window works. A new version that fails after that stays in place with the earlier program beside it as `.old` until the next start. A power cut between the two renames would leave no program under the normal name. The install line repairs both.
+- **Two paths were not exercised by hand:** the save question before an update when the save fails, for example with the workbook open in Excel, and a complete hand-over from the window of a real older version. The logic of both is covered by the checks above with stand-ins.
+- **Trust.** The hash and the program come from the same repository. The check catches damage in transit, not a compromised GitHub account: whoever can push to the repository decides what an updating computer runs. Only signing with a key kept elsewhere would change that.
+- **Proxies.** Behind a proxy that asks for a sign-in, or one that blocks GitHub, no update is offered and Check for updates says why.
+- **Other Windows accounts.** Each account has its own copy. A 3.0 or 3.1 copy in another account needs the install line once.
+- Everything listed as not yet verified for 3.1 and 3.0 below, including any run of 3.1 or 3.2 on the instruments.
+
 ## Version 3.1, December 21, 2026 (Claude)
 
 Version 3.1 lets the lab change the force gauge without a new build. Version 3.0 accepted one gauge and one control panel, M5-50 serial 3927403 and control panel 4194239, fixed in `Devices.cs`. The request was to let the lab technicians swap the gauge for another model with another serial number.
@@ -106,7 +164,8 @@ The simulated tests open windows off screen and do not take the keyboard focus. 
 | Settings.cs | Remembered settings, the fault log, menu lifetime, the dialogs |
 | Report.cs | The one-page report: PDF through the Windows PDF printer, an image when there is none, and printing |
 | Workbook.cs | The Excel workbook writer |
-| Install.cs, Setup.cs | Per-user installation and removal |
+| Install.cs | Per-user registration, installing a copy, and removal (the separate Setup program ended with 3.1) |
+| Updater.cs | Since 3.2: looking for a newer version, downloading and checking it, swapping it in, and the hand-over |
 | Program.cs | The session, the main window, the quick-start window and the entry point |
 | Tests.cs, Simulation.cs, WorkbookTests.cs | The test program and the simulated instruments. Not part of the desktop program |
 

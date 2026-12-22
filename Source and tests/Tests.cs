@@ -175,12 +175,13 @@ namespace BenchTrace {
             var set=AppSettings.Load(file);
             set.Opt.Speed=254;set.Opt.Window=9;set.Opt.Show[(int)Field.Raw]=true;set.SpeedUnit=1;set.Operator="KZ";set.Specimen="FLX-A-04";
             set.Out.Report=false;set.View.Mode=1;set.View.Mean=true;set.View.Minutes=.25;set.View.All=false;set.DataFolder=@"D:\Lab data";set.X=10;set.Y=20;set.W=1300;set.H=800;
+            set.UpdateCheck=false;set.InstallOffer=false;
             set.Known.Set("5550001",Role.Gauge);set.Known.Learn(new GaugeId{Usb="5550001",Model="M5-100",Serial="5550001"});
             set.Known.Set("6660003",Role.NotUsed);set.Known.Set("8880004",Role.Panel);set.Known.Set("9990005",Role.Gauge);
             set.Save();
             var again=AppSettings.Load(file);
             Require(again.Opt.Speed==254&&again.Opt.Window==9&&again.Opt.Show[(int)Field.Raw]&&again.SpeedUnit==1&&again.Operator=="KZ"&&again.Specimen=="FLX-A-04"&&
-                !again.Out.Report&&again.Out.Workbook&&again.View.Mode==1&&again.View.Mean&&again.View.Minutes==.25&&!again.View.All&&again.Folder==@"D:\Lab data"&&again.W==1300,
+                !again.Out.Report&&again.Out.Workbook&&again.View.Mode==1&&again.View.Mean&&again.View.Minutes==.25&&!again.View.All&&again.Folder==@"D:\Lab data"&&again.W==1300&&!again.UpdateCheck&&new AppSettings().UpdateCheck&&!again.InstallOffer&&new AppSettings().InstallOffer,
                 "Settings are remembered between sessions");
             Require(again.Known.Panel=="8880004"&&again.Known.Of(Roster.FirstPanel)==Role.None&&again.Known.Gauge("5550001").Name=="M5-100 5550001"&&
                 again.Known.Gauge(Roster.FirstGauge).Name=="M5-50 "+Roster.FirstGauge&&again.Known.Of("6660003")==Role.NotUsed&&again.Known.Of("9990005")==Role.None&&again.Known.Gauges().Count==2,
@@ -223,6 +224,76 @@ namespace BenchTrace {
                 byte[] head=new byte[5];using(var f=File.OpenRead(path))f.Read(head,0,5);
                 Require(Encoding.ASCII.GetString(head)=="%PDF-"&&new FileInfo(path).Length>2000,"Report saved as a PDF through the Windows PDF printer ("+new FileInfo(path).Length/1024+" KB)");
             } else Console.WriteLine("NOTE  No Windows PDF printer on this PC. The report was saved as an image: "+name);
+        }
+        static void UpdateTests(string dir) {
+            Require(Updater.Compare("3.10.0","3.9.9")>0&&Updater.Compare("3.2.0","3.2.0")==0&&Updater.Compare("3.1.99","3.2.0")<0,"Version numbers are compared as numbers");
+            string hash=new string('a',64);
+            Release r=Updater.Parse("\uFEFFversion=3.10.0\r\nsha256="+hash+"\r\nnotes=Faster saving.\r\n");
+            Require(r.Version=="3.10.0"&&r.Hash==hash.ToUpperInvariant()&&r.Notes=="Faster saving."&&r.Url==Updater.Home+"v3.10.0/BenchTrace.exe"&&Updater.Newer(r),
+                "The list of versions is read, and a version's program comes from its own tag in the repository");
+            int refused=0;
+            foreach(string bad in new[]{"version=3.2\nsha256="+hash,"version=3.2.0-beta\nsha256="+hash,"version=3.2.0\nsha256=abc","sha256="+hash,"","<html>Not found</html>"})
+                try{Updater.Parse(bad);}catch(FormatException){refused++;}
+            Require(refused==6,"A list without a proper version and hash is refused");
+
+            // The program in use and the download are stand-ins. This test program carries BenchTrace's name and version.
+            string program=Path.Combine(dir,"BenchTrace.exe");
+            File.WriteAllText(program,"the program in use");
+            byte[] fresh=File.ReadAllBytes(System.Reflection.Assembly.GetExecutingAssembly().Location);
+            var asked=new List<string>();
+            var fetch=Updater.Fetch;
+            try {
+                var good=new Release{Version=App.Version,Hash=Updater.Sha256(fresh)};
+                Updater.Fetch=delegate(string url) {
+                    asked.Add(url);
+                    return url==Updater.ListUrl?Encoding.UTF8.GetBytes("version=9.9.9\nsha256="+good.Hash+"\nnotes=n"):fresh;
+                };
+                Release listed=Updater.Latest();
+                Require(listed.Version=="9.9.9"&&Updater.Newer(listed)&&!Updater.Newer(good),"A newer version in the list is an offer, and the version in use is not");
+                string staged=Updater.Stage(good,program);
+                Updater.Swap(program,staged);
+                Require(Updater.Sha256(File.ReadAllBytes(program))==good.Hash&&File.ReadAllText(program+".old")=="the program in use"&&!File.Exists(staged)&&
+                    Updater.CleanUp(program)&&!File.Exists(program+".old"),"The checked download takes the program's place, and the old program is removed afterwards");
+                int kept=0;
+                try{Updater.Stage(new Release{Version=App.Version,Hash=hash.ToUpperInvariant()},program);}catch(IOException){kept++;}
+                try{Updater.Stage(listed,program);}catch(IOException){kept++;}
+                Require(kept==2&&!File.Exists(program+".new")&&Updater.Sha256(File.ReadAllBytes(program))==good.Hash,
+                    "A download with the wrong hash, or one that is not the version in the list, is not used and leaves nothing behind");
+                Require(asked.Count==4&&asked.TrueForAll(u=>u.StartsWith(Updater.Home,StringComparison.Ordinal)),"The list and the program are asked for at addresses in the BenchTrace repository");
+                // A swap that cannot finish gives the program its name back.
+                int failed=0;
+                try{Updater.Swap(program,program+".missing");}catch(IOException){failed++;}
+                Require(failed==1&&Updater.Sha256(File.ReadAllBytes(program))==good.Hash&&!File.Exists(program+".old"),"When the new program cannot take the name, the one in use keeps it");
+                // Left with only the earlier program, as after a start that Windows refused: it is put back.
+                File.WriteAllText(program+".old","the earlier program");
+                Require(Updater.Restore(program)&&File.ReadAllText(program)=="the earlier program"&&File.Exists(program+".new")&&Updater.CleanUp(program)&&!File.Exists(program+".new"),
+                    "A new program that cannot be started is taken out and the earlier one put back");
+                File.Move(program,program+".old");
+                Require(!Updater.CleanUp(program)&&File.ReadAllText(program)=="the earlier program"&&!File.Exists(program+".old"),"Tidying up never removes the only copy of the program");
+                // The hand-over to a new program that Windows will not start, and to one that stops at once.
+                bool back;
+                File.WriteAllText(program+".old","the earlier program");File.WriteAllText(program,"not a program at all");
+                string blocked=Updater.HandOver(program,"",out back);
+                bool putBack=blocked!=""&&back&&File.ReadAllText(program)=="the earlier program";
+                Updater.CleanUp(program);
+                File.Move(program,program+".old");
+                File.Copy(Path.Combine(Environment.SystemDirectory,"whoami.exe"),program);
+                string stopped=Updater.HandOver(program,"",out back);
+                Require(putBack&&stopped.Contains("stopped")&&back&&File.ReadAllText(program)=="the earlier program","A new program that Windows refuses to start, or that stops at once, is taken out again and the earlier one put back");
+                Updater.CleanUp(program);
+            } finally {Updater.Fetch=fetch;}
+        }
+        // The real network: the repository has to serve what the records say was published. A
+        // version in the list whose program is missing from its tag fails here.
+        static void Network() {
+            byte[] old=Updater.Fetch(Updater.Home+"v3.1.0/BenchTrace.exe");
+            Require(Updater.Sha256(old)=="E7E57F7CD5C87EC4878211BDA62BF538E29B9B992FD809ABBA4DE14A8F20FB69","The 3.1.0 program is fetched from the repository with the hash in its build record");
+            int outside=0;
+            try{Updater.Fetch("https://example.com/BenchTrace.exe");}catch(IOException){outside++;}
+            Require(outside==1,"An address outside the repository is refused");
+            Release r=Updater.Latest();
+            Require(Updater.Sha256(Updater.Fetch(r.Url))==r.Hash,"The published list names version "+r.Version+", and that version's program has the hash in the list");
+            Console.WriteLine("This build is "+App.Version+". Newer in the repository: "+Updater.Newer(r));
         }
         static void Legacy(string file) {
             var timer=Stopwatch.StartNew();var o=new Options();
@@ -289,6 +360,7 @@ namespace BenchTrace {
                     timeBeginPeriod(1);
                     System.Windows.Forms.Application.EnableVisualStyles();
                     DataTests();ReportTests();
+                    UpdateTests(Recorder.Folder(check,"Update check"));
                     WorkbookTests.Run(Recorder.Folder(check,"Workbook test output"));
                     VirtualRig.Test(Recorder.Folder(check,"Simulated devices"));
                     VirtualRig.Swap(Recorder.Folder(check,"Gauge change"));
@@ -297,10 +369,12 @@ namespace BenchTrace {
                     // inside that hook cannot be caught. The program itself never opens a menu that way.
                     VirtualRig.Window(screens,Recorder.Folder(check,"Window test recordings"));
                     VirtualRig.NewGauge(screens,Recorder.Folder(check,"New gauge window test"));
+                    VirtualRig.UpdateOffer(screens,Recorder.Folder(check,"Update window test"));
                     VirtualRig.Dialogs(screens);VirtualRig.MenuLifetime();
                 }
                 for(int i=0;i<args.Length;i++) {
                     if(args[i]=="--live")Live();
+                    else if(args[i]=="--network")Network();
                     else if(args[i]=="--recover-copy"&&i+1<args.Length)RecoverCopy(args[++i]);
                     else Legacy(args[i]);
                 }

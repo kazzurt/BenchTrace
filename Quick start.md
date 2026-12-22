@@ -1,4 +1,4 @@
-# BenchTrace 3.1
+# BenchTrace 3.2
 
 BenchTrace records force from a Mark-10 force gauge and crosshead travel from the stand's control panel on one clock. It reads both instruments. It never moves the stand, zeroes an instrument or clears the gauge's peaks.
 
@@ -53,6 +53,13 @@ Tools, Files written when a run stops turns the table, the workbook and the repo
 - For a gauge BenchTrace has not seen, a yellow bar asks: New Mark-10 device. Is it a force gauge? Check the serial number in the bar against the label on the gauge, then select Use as the force gauge. BenchTrace reads the model from the gauge, and each run's files name the gauge it was recorded with.
 - Tools, Instruments lists every Mark-10 device and its role. BenchTrace sends nothing to a device that has no role, and asks the control panel only for its position.
 - The first-drop limits in Test setup are in newtons. Review them when the new gauge has another capacity.
+
+## Updates
+
+- When BenchTrace starts it looks for a newer version. If there is one, a yellow bar says so. Select Update now: BenchTrace downloads the new program, checks it, and starts again with it. Recordings and settings are kept.
+- Later leaves the version as it is until BenchTrace is next started. Nothing is installed without someone selecting Update now, and the bar does not appear during a run.
+- Help, Check for updates looks at any time. Help, Look for updates when BenchTrace starts switches the automatic look off.
+- Help, About shows the version in use. Every report and workbook carries the version that wrote it.
 
 ## Travel
 

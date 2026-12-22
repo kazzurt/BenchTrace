@@ -19,6 +19,8 @@ namespace BenchTrace {
         public int SpeedUnit;
         public int X=int.MinValue,Y,W,H;
         public bool Maximized;
+        public bool UpdateCheck=true;            // look for a newer version when the program starts
+        public bool InstallOffer=true;           // a copy that is not installed may offer to install itself
         public static string Home {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),App.Name);}}
         // A Recordings folder beside the program is used when there is one, so a copied folder
         // stays self-contained. Otherwise recordings go to the user's Documents.
@@ -71,6 +73,8 @@ namespace BenchTrace {
                         case "W":if(whole)a.W=n;break;
                         case "H":if(whole)a.H=n;break;
                         case "Maximized":a.Maximized=Flag(v);break;
+                        case "UpdateCheck":a.UpdateCheck=Flag(v);break;
+                        case "InstallOffer":a.InstallOffer=Flag(v);break;
                         // The Instruments line comes first and means the list that follows is complete.
                         // A file from before 3.1 has none of these, and the first gauge and panel stand.
                         case "Instruments":a.Known.Clear();break;
@@ -98,7 +102,7 @@ namespace BenchTrace {
                 put("Mode",View.Mode.ToString(Format.Inv));put("Zero",Flag(View.Zero));put("Mean",Flag(View.Mean));
                 put("TravelFromSpeed",Flag(View.Speed));put("WholeRun",Flag(View.All));put("Minutes",Format.N(View.Minutes));
                 put("X",X.ToString(Format.Inv));put("Y",Y.ToString(Format.Inv));put("W",W.ToString(Format.Inv));put("H",H.ToString(Format.Inv));
-                put("Maximized",Flag(Maximized));
+                put("Maximized",Flag(Maximized));put("UpdateCheck",Flag(UpdateCheck));put("InstallOffer",Flag(InstallOffer));
                 put("Instruments","1");
                 foreach(var line in Known.Lines())put(line.Key,line.Value);
                 System.IO.File.WriteAllText(File,sb.ToString(),new UTF8Encoding(false));

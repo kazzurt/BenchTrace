@@ -7,8 +7,9 @@ using Microsoft.Win32;
 
 namespace BenchTrace {
     // Per-user installation: no administrator rights, nothing outside the user's profile.
-    // BenchTrace Setup.exe installs. "BenchTrace.exe --uninstall" removes it again.
-    // Recordings and settings are never touched.
+    // There is no separate setup program. BenchTrace.exe placed in the program folder registers
+    // itself when it starts, a copy run from anywhere else can install itself, and
+    // "BenchTrace.exe --uninstall" removes it again. Recordings and settings are never touched.
     static class Installer {
         public const string UninstallKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\BenchTrace";
         public static string Folder {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",App.Name);}}
@@ -53,14 +54,17 @@ namespace BenchTrace {
             }
             return false;
         }
-        // Copies the program from the given stream and registers it for this user.
-        public static void Install(Stream program,bool desktop) {
-            if(Running())throw new InvalidOperationException(App.Name+" is running. Close it and try again.");
-            Directory.CreateDirectory(Folder);
-            using(var file=new FileStream(Program,FileMode.Create,FileAccess.Write))program.CopyTo(file);
-            Shortcut(MenuLink,Program,"Mark-10 force and travel recorder");
-            if(desktop)Shortcut(DesktopLink,Program,"Mark-10 force and travel recorder");
-            using(RegistryKey key=Registry.CurrentUser.CreateSubKey(UninstallKey)) {
+        static bool Installed(string path){return String.Equals(path,Program,StringComparison.OrdinalIgnoreCase);}
+        // The copy in the program folder keeps its own registration in order each time it starts:
+        // the Start menu shortcut, the entry in Windows' list of installed apps and, the first
+        // time only, a desktop shortcut. That makes a program file placed in the folder an
+        // installed one, and brings the version in the list up to date after an update.
+        public static void Register(string self) {
+            if(!Installed(self))return;
+            bool first;string listed="";
+            using(RegistryKey key=Registry.CurrentUser.OpenSubKey(UninstallKey)){first=key==null;if(key!=null)listed=key.GetValue("DisplayVersion") as string??"";}
+            // The entry in Windows' list comes first: a shortcut that cannot be made must not keep the program off it.
+            if(first||listed!=App.Version)using(RegistryKey key=Registry.CurrentUser.CreateSubKey(UninstallKey)) {
                 key.SetValue("DisplayName",App.Name);
                 key.SetValue("DisplayVersion",App.Version);
                 key.SetValue("InstallLocation",Folder);
@@ -70,6 +74,44 @@ namespace BenchTrace {
                 key.SetValue("NoRepair",1,RegistryValueKind.DWord);
                 key.SetValue("EstimatedSize",(int)Math.Max(1,new FileInfo(Program).Length/1024),RegistryValueKind.DWord);
             }
+            if(!File.Exists(MenuLink))TryShortcut(MenuLink);
+            if(first&&!File.Exists(DesktopLink))TryShortcut(DesktopLink);
+        }
+        static void TryShortcut(string link) {
+            try{Shortcut(link,Program,"Mark-10 force and travel recorder");}
+            catch(Exception e){Faults.Log(e,"shortcut");}
+        }
+        // What a copy that is not the installed one has to offer, and the label for doing it.
+        // Empty when there is nothing to offer. A Recordings folder beside the program marks a
+        // copy that is meant to run where it is.
+        public static string Offer(string self,out string action) {
+            action="";
+            if(Installed(self)||Directory.Exists(Path.Combine(Path.GetDirectoryName(self),"Recordings")))return "";
+            if(!File.Exists(Program)){action="Install it";return App.Name+" is not installed for this Windows account.";}
+            string have="";
+            try {
+                string[] parts=(FileVersionInfo.GetVersionInfo(Program).FileVersion??"").Split('.');
+                if(parts.Length>=3)have=parts[0]+"."+parts[1]+"."+parts[2];
+                if(have==""||Updater.Compare(have,App.Version)>=0)return "";
+            } catch(Exception){return "";}
+            action="Update the installed copy";
+            return "The installed "+App.Name+" is "+have+" and this copy is "+App.Version+".";
+        }
+        // Puts this program into the program folder. It registers itself when it starts there.
+        // The bytes are written to a new file and then given the name, so an installed copy is
+        // never left half written, and the mark Windows puts on a downloaded file is not carried over.
+        public static void InstallSelf(string self) {
+            if(Installed(self))return;
+            if(Running())throw new InvalidOperationException("The installed "+App.Name+" is running. Close it and try again.");
+            Directory.CreateDirectory(Folder);
+            string staged=Program+".new";
+            Updater.Write(staged,File.ReadAllBytes(self));
+            if(File.Exists(Program))Updater.Swap(Program,staged);else File.Move(staged,Program);
+        }
+        // "BenchTrace.exe --install" does the same without a window, for an administrator's script.
+        public static int Quiet(string self) {
+            try{InstallSelf(self);Register(Program);return 0;}
+            catch(Exception e){Faults.Log(e,"install");return 1;}
         }
         // quiet removes it without asking or reporting, for an administrator's script.
         public static int Uninstall(bool quiet=false) {
@@ -84,7 +126,7 @@ namespace BenchTrace {
                 // deletes the program file and then the folder, but only if nothing else is in it.
                 string self=Application.ExecutablePath;
                 if(String.Equals(Path.GetDirectoryName(self).TrimEnd('\\'),Folder.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase)) {
-                    var info=new ProcessStartInfo("cmd.exe","/c ping -n 4 127.0.0.1 >nul & del /f /q \""+self+"\" & rmdir \""+Folder+"\"");
+                    var info=new ProcessStartInfo("cmd.exe","/c ping -n 4 127.0.0.1 >nul & del /f /q \""+self+"\" \""+self+".old\" \""+self+".new\" & rmdir \""+Folder+"\"");
                     info.CreateNoWindow=true;info.UseShellExecute=false;info.WorkingDirectory=Path.GetTempPath();
                     Process.Start(info);
                 }
