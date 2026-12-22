@@ -8,7 +8,7 @@ namespace BenchTrace {
         // A trial build that believes it is older, to try the update on the real network. Never published.
         public const string Name="BenchTrace", Version="3.1.99";
 #else
-        public const string Name="BenchTrace", Version="3.3.0";
+        public const string Name="BenchTrace", Version="3.3.1";
 #endif
         public static string Title {get{return Name+" "+Version;}}
     }

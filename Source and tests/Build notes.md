@@ -1,5 +1,37 @@
 # BenchTrace build and verification
 
+## Version 3.3.1, December 22, 2026 (Claude)
+
+Version 3.3.1 corrects how 3.3.0 classifies a Series 4 gauge, after the first real one was connected.
+
+Kurt updated the lab computer to 3.3.0 from the update bar, the first update made that way there, and plugged in the M4-012 set to real-time mode, USB and 115,200 baud. BenchTrace reported "LIST returned *10" and never asked for a model. That one line is the gauge's own answer, and it shows that the Series 4 manual is incomplete: the gauge answered `RM` and `RS` with a model and a serial number that 3.3.0 accepted, and refused only `LIST`. Version 3.3.0 had assumed, from the manual, that a Series 4 gauge refuses `RM`. Having been given a name, it treated the gauge as a Series 5 and failed at the settings list.
+
+Published on 22 December 2026 with the tag `v3.3.1`.
+
+### What changed from 3.3.0
+
+- **A gauge that names itself and has no settings list is read by request under its own name.** For a device that has just named itself for the first time, `Devices.Lists` asks `LIST`. If that is refused or unanswered, the reading request is answered, and `LIST` is refused or unanswered again, the gauge is kept as `Basic` and `Named`, with the model and serial number it gave. It is saved with `|query|named` at the end of its `ForceGauge` line, which version 3.3.0 still reads as a gauge read by request.
+- **No model is typed for such a gauge**, and the Model button in Tools, Instruments is not offered for it. A gauge that refuses `RM` as the manual describes is still handled as in 3.3.0, with the model entered by the user.
+- **Its identity is checked at every connection**, as a Series 5's is: it is asked `RM` and `RS` and has to give the same answers before the reading request is sent.
+- **Nothing changes for a gauge BenchTrace already knows.** A Series 5 in the settings is asked `RM`, `RS`, `LIST` and `?C` as before and never goes through the new questions.
+
+### Evidence
+
+The record of the build is [BenchTrace 3.3.1 build and test record.txt](<Verification/BenchTrace 3.3.1 build and test record.txt>). All 126 checks ran on simulated instruments: the 124 of version 3.3.0 and two new ones.
+
+- A simulated gauge that answers `RM` and `RS` and refuses everything else but the reading request, as the M4-012 did, is taken as read by request under its own model and serial number. It was asked `RM`, `RS`, `LIST`, `?`, `LIST`, `?`, and was never asked for the list again.
+- A run from it carries the model and serial number it gave and records `Protocol=polled`. It is remembered that way, and a changed model or serial number is refused as an unexpected identity.
+
+### Independent review
+
+The agent that reviewed 3.3.0 read this change. It confirmed that a Series 5 gauge already in the settings cannot be reclassified, that one bad `LIST` answer cannot misfile a new Series 5 gauge, and that a named Series 4 gauge is sent only `RM`, `RS` and `?`. Two points were changed on its advice: the settings line is written so that 3.3.0 can still read it, and the identity questions are sent only into a silent line. Those two were tested by the suite and not reviewed again.
+
+### Not yet verified in 3.3.1
+
+- **The reading request on the real M4-012.** What is known from the lab is its answers to `RM`, `RS` and `LIST`. Its answer to `?`, and how many readings per second it gives, are still from the manual.
+- The manual left out `RM` and `RS`, so it may leave out more. If the gauge also supports automatic output, BenchTrace does not use it.
+- Everything listed as not yet verified for 3.3 below, except that a real Series 4 gauge has now answered.
+
 ## Version 3.3, December 22, 2026 (Claude)
 
 Version 3.3 reads Mark-10 Series 4 gauges as well as Series 5.

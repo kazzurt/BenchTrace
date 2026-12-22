@@ -51,6 +51,9 @@ namespace BenchTrace {
         // name itself, list its settings or stream, so its model is typed in by the user and it
         // is read one request at a time.
         public bool Basic;
+        // Such a gauge may still answer RM and RS, as the lab's M4-012 does. Then the model and
+        // serial number are its own, and they are checked at every connection like a Series 5's.
+        public bool Named;
         public int Tries;                         // connections that failed before it had named itself
         public bool Proven {get{return Model!=""||Basic;}}
         public string Name {get{return Model!=""?Model+" "+Serial:Basic?"gauge "+Serial:"serial "+Usb;}}
@@ -119,18 +122,23 @@ namespace BenchTrace {
         }
         // A gauge that refused to name itself and answered the reading request is kept as one
         // that is read by request. Its serial number is the one in its USB identity.
-        public void LearnBasic(string usb) {
+        public void LearnBasic(string usb){LearnBasic(new GaugeId{Usb=usb??""});}
+        // seen.Named: the gauge gave its own model and serial number. Otherwise the serial number
+        // is the one in its USB identity and the model is typed in by the user.
+        public void LearnBasic(GaugeId seen) {
             lock(gate) {
-                GaugeId g=Find(usb??"");
+                GaugeId g=Find(seen.Usb);
                 if(g==null||g.Proven)return;
-                g.Basic=true;g.Serial=g.Usb;g.Tries=0;version++;
+                g.Basic=true;g.Named=seen.Named;
+                if(seen.Named){g.Model=Clean(seen.Model);g.Serial=Clean(seen.Serial);}else g.Serial=g.Usb;
+                g.Tries=0;version++;
             }
         }
         // The model of such a gauge, as the user read it from the label.
         public void Name(string usb,string model) {
             lock(gate) {
                 GaugeId g=Find(usb??"");
-                if(g==null||!g.Basic||g.Model==Clean(model))return;
+                if(g==null||!g.Basic||g.Named||g.Model==Clean(model))return;
                 g.Model=Clean(model);version++;
             }
         }
@@ -149,7 +157,7 @@ namespace BenchTrace {
             lock(gate) {
                 list.Add(new KeyValuePair<string,string>("ControlPanel",panel));
                 // A gauge that has not named itself is not saved: after a restart the question is asked again.
-                foreach(GaugeId g in gauges)if(g.Proven)list.Add(new KeyValuePair<string,string>("ForceGauge",g.Usb+"|"+g.Model+"|"+g.Serial+(g.Basic?"|query":"")));
+                foreach(GaugeId g in gauges)if(g.Proven)list.Add(new KeyValuePair<string,string>("ForceGauge",g.Usb+"|"+g.Model+"|"+g.Serial+(g.Basic?(g.Named?"|query|named":"|query"):"")));
                 foreach(string s in unused)list.Add(new KeyValuePair<string,string>("NotUsed",s));
             }
             return list;
@@ -162,7 +170,13 @@ namespace BenchTrace {
                 if(key=="ControlPanel"){if(panel=="")panel=usb;}
                 else if(key=="ForceGauge") {
                     var g=new GaugeId{Usb=usb};
-                    if(a.Length>=4&&a[3].Trim()=="query"){g.Basic=true;g.Model=Clean(a[1]);g.Serial=Clean(a[2])!=""?Clean(a[2]):usb;}
+                    // usb|model|serial for a Series 5. A fourth field, query, marks a gauge read by request,
+                    // and a fifth, named, one that gave the model and serial number itself. Version 3.3.0
+                    // reads the first four, so a file written here still works there.
+                    if(a.Length>=4&&a[3].Trim()=="query") {
+                        g.Basic=true;g.Model=Clean(a[1]);g.Serial=Clean(a[2])!=""?Clean(a[2]):usb;
+                        g.Named=a.Length>=5&&a[4].Trim()=="named"&&Clean(a[1])!=""&&Clean(a[2])!="";
+                    }
                     else if(a.Length>=3&&Clean(a[1])!=""&&Clean(a[2])!=""){g.Model=Clean(a[1]);g.Serial=Clean(a[2]);}
                     gauges.Add(g);
                 }
@@ -670,6 +684,19 @@ namespace BenchTrace {
             if(!SerialWord.IsMatch(seen.Serial)||!HasDigit(seen.Serial))throw new IOException(Mismatch(known,seen.Model+" "+seen.Serial));
             return true;
         }
+        // The settings list of a gauge that has just named itself, or null for one that has none.
+        // As with RM, one bad answer decides nothing: LIST refused or unanswered, the reading
+        // request answered, and LIST refused or unanswered again. The lab's M4-012 answers RM and
+        // RS and refuses LIST with *10, which its manual does not say.
+        static string Lists(IWire p) {
+            for(int attempt=0;;attempt++) {
+                try{return Ask(p,"LIST");}
+                catch(Refused){if(attempt>0)return null;}
+                catch(TimeoutException){if(attempt>0)return null;}
+                string unit,raw;
+                Reading(p,out unit,out raw);
+            }
+        }
         // The gauge names itself before anything else is asked of it. One that BenchTrace has
         // used before must give the same model and serial number as it did then.
         GaugeId Identify(IWire p,GaugeId known) {
@@ -701,26 +728,34 @@ namespace BenchTrace {
                         GaugeId gauge=Known.Gauge(id);
                         if(gauge==null)throw new IOException("This device no longer has the role of force gauge.");
                         // A gauge read by request does not stream. A line from its DATA key is dropped.
-                        if(gauge.Basic)p.SkipPending();
+                        if(gauge.Basic)Settle(p);
                         if(gauge.Basic||!CheckIncoming(p,run,id)) {
-                            bool basic=gauge.Basic;
-                            if(!basic) {
-                                if(gauge.Proven)gauge=Identify(p,gauge);
+                            bool basic=gauge.Basic;string settings=null;
+                            if(gauge.Proven) {
+                                // A gauge that named itself before is asked again and has to give the same answers.
+                                if(!gauge.Basic||gauge.Named)gauge=Identify(p,gauge);
+                                if(!basic)settings=Ask(p,"LIST");
+                            } else {
+                                GaugeId seen;
+                                if(!Names(p,gauge,out seen))basic=true;
                                 else {
-                                    GaugeId seen;
-                                    if(Names(p,gauge,out seen))gauge=seen;else basic=true;
+                                    // It names itself. A Series 5 lists its settings as well. A gauge that
+                                    // refuses that is read by request, under the name it gave.
+                                    settings=Lists(p);
+                                    gauge=seen;
+                                    if(settings==null){basic=true;gauge.Named=true;}
                                 }
                             }
                             if(basic) {
                                 string unit,raw;
                                 double n=Reading(p,out unit,out raw);
-                                if(!gauge.Basic){Known.LearnBasic(id);gauge=Known.Gauge(id)??gauge;}
+                                if(!gauge.Basic){Known.LearnBasic(gauge);gauge=Known.Gauge(id)??gauge;}
                                 LiveDigits=Format.Digits(raw,unit);
                                 string detail=p.PortName+" • "+gauge.Name+" • read by request, in "+unit;
                                 Gauge.Status("Ready",detail,true,n);
                                 if(run)RecordBasic(p,Current,gauge,unit,detail,Places(raw));
                             } else {
-                                string settings=Ask(p,"LIST"),unit;bool inv;
+                                string unit;bool inv;
                                 // A settings list is proof enough of a gauge, even one in a mode BenchTrace cannot record from.
                                 if(settings.Split(';').Length>=6)Known.Learn(gauge);
                                 int prior=Setup(settings,out unit,out inv);

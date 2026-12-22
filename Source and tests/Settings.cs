@@ -395,8 +395,8 @@ namespace BenchTrace {
             model=Put(new Button(),486,198,86,26,"Model…");
             Heading("To change the gauge",16,242,400);
             var steps=Put(new Label(),16,264,608,84,"Connect the new gauge and switch it on. Leave it on its measurement screen in real-time mode with signed output, "+
-                "with its baud rate at 115,200. Select it in the list, then Use as the force gauge. "+App.Name+" reads the model from a Series 5 gauge. "+
-                "A Series 4 gauge cannot report it: enter it with Model.\n\n"+
+                "with its baud rate at 115,200. Select it in the list, then Use as the force gauge. "+App.Name+" reads the model from the gauge. "+
+                "If a gauge cannot report it, enter it with Model.\n\n"+
                 "A gauge set up before is recognised as soon as it is connected. Connect one gauge at a time.");
             steps.UseMnemonic=false;
             Button ok,cancel;Buttons(out ok,out cancel);ok.DialogResult=DialogResult.OK;
@@ -404,7 +404,7 @@ namespace BenchTrace {
             // The model of a gauge that cannot report it goes straight into the list in use. It is not one of the role changes that wait for OK.
             model.Click+=delegate {
                 GaugeId g=live.Gauge(Selected);
-                if(g==null||!g.Basic)return;
+                if(g==null||!g.Basic||g.Named)return;
                 string typed=ModelForm.Ask(this,g.Usb,g.Model);
                 if(typed!=null){live.Name(g.Usb,typed);Fill();}
             };
@@ -453,7 +453,7 @@ namespace BenchTrace {
             string usb=Selected;Role role=Result.Of(usb);
             asGauge.Enabled=usb!=""&&role!=Role.Gauge;asPanel.Enabled=usb!=""&&role!=Role.Panel;unused.Enabled=usb!=""&&role!=Role.NotUsed;
             GaugeId known=live.Gauge(usb);
-            model.Enabled=role==Role.Gauge&&known!=null&&known.Basic;
+            model.Enabled=role==Role.Gauge&&known!=null&&known.Basic&&!known.Named;
         }
         void Give(Role role) {
             string usb=Selected;

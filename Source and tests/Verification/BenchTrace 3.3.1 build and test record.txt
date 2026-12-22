@@ -1,0 +1,135 @@
+BenchTrace 3.3.1 build and simulated test record
+Run: 2026-12-22 13:42 local, Build.ps1 on simulated instruments. No instrument was connected to the development PC.
+BenchTrace.exe SHA-256: 1946965F54933C50DCC217BB3BF61F780BF826296EF3C3FAC69C6B313466F3A5
+latest.txt: version=3.3.1 with the same hash.
+Checks passed: 126 of 126 (124 from version 3.3.0, 2 new for a Series 4 gauge that gives its model and serial number and refuses the settings list).
+That simulated gauge follows what the lab's M4-012 answered to version 3.3.0 on 22 December 2026: RM and RS accepted, LIST returned *10. Its answer to the reading request is still taken from the manual.
+After the build: BenchTrace.exe 3.3.1.0 started with nothing connected, stayed responsive and closed normally (exit code 0).
+Not run: anything on the lab computer, any check on the instruments.
+
+PASS  Mixed gauge and controller frames, signed fixed-width travel only
+PASS  Speed conversion and delay
+PASS  Initial drop precedes larger peak
+PASS  Signed tension and compression
+PASS  Ordinary unloading with reload rule
+PASS  Terminal drop when reload rule off
+PASS  Direction filter
+PASS  Linear interpolation and zero origin
+PASS  Mark-10 inch reply
+PASS  No extrapolation, long gaps or high latency
+PASS  Force gap resets detection
+PASS  Readings 70 ms apart are gaps in a stream and not in a run read by request, also after the run is worked out again, and a gauge that resolves 0.0001 N is shown to four decimals
+PASS  The decimals shown follow what the gauge's own reading resolves
+PASS  Off-screen layout Layout recording
+PASS  Decimal time range
+PASS  Time zoom
+PASS  Off-screen layout Layout smallest window, held view with the mean
+PASS  Off-screen layout Layout calculated travel at 150 percent
+PASS  Off-screen layout Layout Series 4 gauge
+PASS  Off-screen layout Layout nothing connected
+PASS  Selected CSV fields, split, candidate and calculated distance
+PASS  Specimen ID as a folder name
+PASS  Identity and analysis settings are on disk from the start of a run, and an unfinished run is listed
+PASS  Next specimen ID
+PASS  Raw force and controller round trip
+PASS  Specimen, operator, notes and start time round trip
+PASS  All data fields
+PASS  The typed table matches Measurements.csv in all 33,306 cells
+PASS  An interrupted run is found even after its first table was written, and a finished one is not
+PASS  Tables rebuilt from cut-off raw logs, less only the half-written line
+PASS  A table open in another program is named and left intact, and the other files are still written
+PASS  The next save succeeds and the earlier problem is not carried forward
+PASS  Settings are remembered between sessions
+PASS  The gauges, the control panel and the devices not to use are remembered between sessions, with which gauges are read by request, and a gauge that never answered is not
+PASS  A settings file from 3.0 keeps the first gauge and control panel, and a gauge taken off the list stays off
+PASS  A device has one role, and there is one control panel
+PASS  A gauge that has never answered loses the role after three failures, and a known gauge never does
+PASS  A copy of the list keeps the failures counted so far, and a write goes out only to a device in the role it is meant for
+PASS  The report plots measured travel when there is some, and time when there is none
+PASS  Report saved as a PDF through the Windows PDF printer (83 KB)
+PASS  Version numbers are compared as numbers
+PASS  The list of versions is read, and a version's program comes from its own tag in the repository
+PASS  A list without a proper version and hash is refused
+PASS  A newer version in the list is an offer, and the version in use is not
+PASS  The checked download takes the program's place, and the old program is removed afterwards
+PASS  A download with the wrong hash, or one that is not the version in the list, is not used and leaves nothing behind
+PASS  The list and the program are asked for at addresses in the BenchTrace repository
+PASS  When the new program cannot take the name, the one in use keeps it
+PASS  A new program that cannot be started is taken out and the earlier one put back
+PASS  Tidying up never removes the only copy of the program
+PASS  A new program that Windows refuses to start, or that stops at once, is taken out again and the earlier one put back
+PASS  Travel fixture has a first drop, compression and tension
+PASS  Travel and first drop.xlsx: all 15 parts are well-formed XML
+PASS  Travel and first drop.xlsx: sheets Summary, Plot data, Data
+PASS  Travel and first drop.xlsx: every part has a content type and every relationship target exists
+PASS  Travel and first drop.xlsx: creator and title properties
+PASS  Travel and first drop.xlsx: 1281 data rows in 1 sheet(s), headers as Table.Title
+PASS  Travel and first drop.xlsx: 52 cells in 4 rows equal Table exactly
+PASS  Travel and first drop.xlsx: Plot data holds the 1281 chart vertices
+PASS  Travel and first drop.xlsx: 2 chart(s) read 'Plot data'!$B$3:$B$1283
+PASS  Title is the specimen ID
+PASS  Notes with <, &, quotes and a line break survive
+PASS  Control character and literal _x0041_ survive
+PASS  Started as text
+PASS  Peak compression row equals the run
+PASS  Sign note under the results
+PASS  Force vs time and force vs displacement
+PASS  Force only.xlsx: all 14 parts are well-formed XML
+PASS  Force only.xlsx: sheets Summary, Plot data, Data
+PASS  Force only.xlsx: every part has a content type and every relationship target exists
+PASS  Force only.xlsx: creator and title properties
+PASS  Force only.xlsx: 1281 data rows in 1 sheet(s), headers as Table.Title
+PASS  Force only.xlsx: 36 cells in 3 rows equal Table exactly
+PASS  Force only.xlsx: Plot data holds the 1281 chart vertices
+PASS  Force only.xlsx: 1 chart(s) read 'Plot data'!$B$3:$B$1283
+PASS  No specimen: default title, blank start
+PASS  Force-only details
+PASS  Not detected rows
+PASS  Force-only run has one chart
+PASS  Calculated travel.xlsx: all 15 parts are well-formed XML
+PASS  Calculated travel.xlsx: sheets Summary, Plot data, Data
+PASS  Calculated travel.xlsx: every part has a content type and every relationship target exists
+PASS  Calculated travel.xlsx: creator and title properties
+PASS  Calculated travel.xlsx: 1281 data rows in 1 sheet(s), headers as Table.Title
+PASS  Calculated travel.xlsx: 48 cells in 4 rows equal Table exactly
+PASS  Calculated travel.xlsx: Plot data holds the 1281 chart vertices
+PASS  Calculated travel.xlsx: 2 chart(s) read 'Plot data'!$B$3:$B$1283
+PASS  Force vs calculated travel
+PASS  Split data sheets.xlsx: all 17 parts are well-formed XML
+PASS  Split data sheets.xlsx: sheets Summary, Plot data, Data, Data 2, Data 3
+PASS  Split data sheets.xlsx: every part has a content type and every relationship target exists
+PASS  Split data sheets.xlsx: creator and title properties
+PASS  Split data sheets.xlsx: 1281 data rows in 3 sheet(s), headers as Table.Title
+PASS  Split data sheets.xlsx: 156 cells in 6 rows equal Table exactly
+PASS  Split data sheets.xlsx: Plot data holds the 1281 chart vertices
+PASS  Split data sheets.xlsx: 2 chart(s) read 'Plot data'!$B$3:$B$1283
+PASS  Header repeated on Data 2
+PASS  Serial number stored as text
+PASS  Existing workbook replaced
+PASS  Open workbook refused and left unchanged
+PASS  No temporary files left
+PASS  Attached to existing automatic output without stopping it at idle
+PASS  Simulated hotplug, dual ports, travel outage and recovery, read-only panel, gauge rate restoration, replay. 146 aligned out of 308.
+PASS  Device removal indicators
+PASS  A new Mark-10 device is listed for the user, and nothing is sent to it before it has a role
+PASS  A device given the gauge role names itself, and the run's files carry its model and serial number
+PASS  A gauge or a control panel that loses its role is sent nothing more from that moment
+PASS  A gauge used before is recognised again when it is connected, and is not listed as new
+PASS  With two gauges connected neither is used, and the message names both
+PASS  A known gauge that answers with another model or serial number is asked nothing more
+PASS  A device that answers with no model is sent the identity query three times and nothing else, one that is already sending is sent nothing, and both lose the role
+PASS  A gauge that refuses twice to name itself and answers the reading request in between is taken as a Series 4 gauge
+PASS  A Series 4 gauge is read one request at a time (16 readings per second here) with no gaps counted over 250 ms, its run carries the model the user entered, and it was asked to name itself twice and never again
+PASS  An answer without its beginning, an answer that arrives after its request timed out, and a reading sent from the DATA key are all left out, not recorded as a force
+PASS  A Series 4 gauge that stops answering ends the run with a message and the readings so far, and readings without a unit are refused with the setting to change
+PASS  A Series 4 that ignores RM is recognised as well, and a Series 5 gauge whose RS fails is never taken for a Series 4: it loses the role after three tries
+PASS  A gauge that gives its model and serial number and refuses the settings list twice is read by request under its own name, and is not asked for the list again
+PASS  Its run carries the model and serial number the gauge gave, it is remembered that way, and it has to give the same answers at every connection
+PASS  A complete run from the window: named folder, raw logs, tables, workbook, report, next specimen ID
+PASS  A fault brought the window down during a run: the recording continued without a gap, the window reopened, the run was saved and the fault was logged
+PASS  The window asks about a new device and sends it nothing while the question is open or declined. Accepting makes it the gauge and saves it, and a second gauge is refused with a message
+PASS  The window asks for the model of a Series 4 gauge, names the gauge in the band once it is entered, keeps the gauge in the settings file, and asks again when the gauge is taken off the list and added back
+PASS  A newer version found during a recording is offered only once the run is saved, and nothing is downloaded until Update now is selected. The checked program is then put in place, the earlier one is kept beside it, and the window closes naming the program to start and the run to open again
+PASS  7 dialogs open with their controls, and the speed unit is remembered
+PASS  OK in the Instruments dialog applies only what the user changed and keeps what was learned or withdrawn meanwhile
+PASS  10 menu open and close cycles without a disposal fault, including click-away, focus change and keyboard

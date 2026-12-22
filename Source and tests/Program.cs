@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly:AssemblyTitle("BenchTrace")]
 [assembly:AssemblyDescription("Mark-10 force and crosshead travel recorder")]
 [assembly:AssemblyProduct("BenchTrace")]
-[assembly:AssemblyVersion("3.3.0.0")]
-[assembly:AssemblyFileVersion("3.3.0.0")]
+[assembly:AssemblyVersion("3.3.1.0")]
+[assembly:AssemblyFileVersion("3.3.1.0")]
 
 namespace BenchTrace {
     // What outlives a window. The instruments and the recording belong to the session,
@@ -743,7 +743,7 @@ namespace BenchTrace {
         bool Unnamed(string usb){GaugeId g=device.Known.Gauge(usb);return g!=null&&g.Basic&&g.Model=="";}
         void NameGauge(string usb) {
             GaugeId g=device.Known.Gauge(usb);
-            if(g==null||!g.Basic)return;
+            if(g==null||!g.Basic||g.Named)return;
             string typed=ModelForm.Ask(this,usb,g.Model);
             // Backed out: ask again at the next look, so the question is not lost.
             if(typed==null){named.Remove(usb);return;}

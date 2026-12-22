@@ -1,3 +1,3 @@
-version=3.3.0
-sha256=0939AB2CDDA1F9C8203FF6B385105D931D45489144EB41AC8E3643C3FE36B3E6
-notes=Reads Mark-10 Series 4 gauges (M4) as well as Series 5, and shows more decimals for small gauges.
+version=3.3.1
+sha256=1946965F54933C50DCC217BB3BF61F780BF826296EF3C3FAC69C6B313466F3A5
+notes=Reads Series 4 gauges that report their own model, as the M4-012 does. No model has to be typed for them.

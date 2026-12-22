@@ -1,1 +1,1 @@
-Reads Mark-10 Series 4 gauges (M4) as well as Series 5, and shows more decimals for small gauges.
+Reads Series 4 gauges that report their own model, as the M4-012 does. No model has to be typed for them.

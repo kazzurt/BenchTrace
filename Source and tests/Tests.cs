@@ -195,13 +195,15 @@ namespace BenchTrace {
             set.Known.Set("6660003",Role.NotUsed);set.Known.Set("8880004",Role.Panel);set.Known.Set("9990005",Role.Gauge);
             set.Known.Set("4012345",Role.Gauge);set.Known.LearnBasic("4012345");set.Known.Name("4012345","M4-012");
             set.Known.Set("4099999",Role.Gauge);set.Known.LearnBasic("4099999");
+            set.Known.Set("4055555",Role.Gauge);set.Known.LearnBasic(new GaugeId{Usb="4055555",Model="M4-50",Serial="3409999",Named=true});
             set.Save();
             var again=AppSettings.Load(file);
             Require(again.Opt.Speed==254&&again.Opt.Window==9&&again.Opt.Show[(int)Field.Raw]&&again.SpeedUnit==1&&again.Operator=="KZ"&&again.Specimen=="FLX-A-04"&&
                 !again.Out.Report&&again.Out.Workbook&&again.View.Mode==1&&again.View.Mean&&again.View.Minutes==.25&&!again.View.All&&again.Folder==@"D:\Lab data"&&again.W==1300&&!again.UpdateCheck&&new AppSettings().UpdateCheck&&!again.InstallOffer&&new AppSettings().InstallOffer,
                 "Settings are remembered between sessions");
             Require(again.Known.Panel=="8880004"&&again.Known.Of(Roster.FirstPanel)==Role.None&&again.Known.Gauge("5550001").Name=="M5-100 5550001"&&
-                again.Known.Gauge(Roster.FirstGauge).Name=="M5-50 "+Roster.FirstGauge&&again.Known.Of("6660003")==Role.NotUsed&&again.Known.Of("9990005")==Role.None&&again.Known.Gauges().Count==4&&
+                again.Known.Gauge(Roster.FirstGauge).Name=="M5-50 "+Roster.FirstGauge&&again.Known.Of("6660003")==Role.NotUsed&&again.Known.Of("9990005")==Role.None&&again.Known.Gauges().Count==5&&
+                again.Known.Gauge("4055555").Named&&again.Known.Gauge("4055555").Name=="M4-50 3409999"&&!again.Known.Gauge("4012345").Named&&
                 again.Known.Gauge("4012345").Basic&&again.Known.Gauge("4012345").Name=="M4-012 4012345"&&again.Known.Gauge("4099999").Basic&&again.Known.Gauge("4099999").Model==""&&
                 !again.Known.Gauge("5550001").Basic,
                 "The gauges, the control panel and the devices not to use are remembered between sessions, with which gauges are read by request, and a gauge that never answered is not");
@@ -384,6 +386,7 @@ namespace BenchTrace {
                     VirtualRig.Test(Recorder.Folder(check,"Simulated devices"));
                     VirtualRig.Swap(Recorder.Folder(check,"Gauge change"));
                     VirtualRig.Series4(Recorder.Folder(check,"Series 4 gauge"));
+                    VirtualRig.Series4Named(Recorder.Folder(check,"Series 4 gauge that names itself"));
                     // The window test comes before the menu test. Opening a menu with no message
                     // loop running leaves a Windows Forms message hook behind, and a fault raised
                     // inside that hook cannot be caught. The program itself never opens a menu that way.

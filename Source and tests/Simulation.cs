@@ -20,6 +20,8 @@ namespace BenchTrace {
             public volatile string Sent="",Last="",Distinct="";
             public volatile int Wait=60;      // milliseconds a Series 4 takes to answer
             public int Names;                 // how often it was asked to name itself
+            public int Lists;                 // how often it was asked for its settings
+            public volatile bool SelfNames;   // a Series 4 that answers RM and RS, as the lab's M4-012 does, and refuses the rest
             public volatile bool Silent;      // a Series 4 that ignores a command it does not know instead of refusing it
             public volatile bool Mute;        // it has stopped answering
             public volatile bool RefuseRS;    // a Series 5 that answers RM and refuses RS
@@ -79,6 +81,7 @@ namespace BenchTrace {
             public void Write(string cmd) {
                 Interlocked.Increment(ref unit.Writes);unit.Last=cmd;
                 if(cmd=="RM\r")Interlocked.Increment(ref unit.Names);
+                if(cmd=="LIST\r")Interlocked.Increment(ref unit.Lists);
                 if(!panel&&unit.Sent.Length<400)unit.Sent+=cmd.Replace("\r","")+" ";
                 if(!panel&&!unit.Distinct.Contains("["+cmd.Replace("\r","")+"]"))unit.Distinct+="["+cmd.Replace("\r","")+"]";
                 if(panel&&cmd!="x"){rig.Unsafe=true;throw new Exception("Unapproved stand command");}
@@ -114,7 +117,12 @@ namespace BenchTrace {
                     }
                     if(!pending||unit.Mute)throw new TimeoutException();
                     pending=false;
-                    if(last!="?\r"){if(unit.Silent)throw new TimeoutException();return "*10\r";}
+                    if(last!="?\r") {
+                        if(unit.SelfNames&&last=="RM\r")return "Model No: "+unit.Model+"\r";
+                        if(unit.SelfNames&&last=="RS\r")return "Serial No: "+unit.Serial+"\r";
+                        if(unit.Silent)throw new TimeoutException();
+                        return "*10\r";
+                    }
                     Thread.Sleep(unit.Wait);
                     // An answer that comes too late: the request times out, and the answer arrives 60 ms after that.
                     if(unit.Late>0){unit.Late--;unit.StrayAt=Devices.Now+.06;unit.Stray="9.9999 N";throw new TimeoutException();}
@@ -353,6 +361,52 @@ namespace BenchTrace {
                 Until(()=>known.Of("5550009")==Role.None,15000,"a Series 5 that refuses RS loses the role");
                 if(five.Distinct!="[RM][RS]"||five.Names!=Roster.MaxTries||d.TakeNote()==null||rig.Unsafe)throw new Exception("A Series 5 that refused RS was handled wrongly: "+five.Distinct+", RM "+five.Names+" times");
                 Console.WriteLine("PASS  A Series 4 that ignores RM is recognised as well, and a Series 5 gauge whose RS fails is never taken for a Series 4: it loses the role after three tries");
+            } finally {d.Close();Until(()=>d.Closed,5000,"release");}
+        }
+        // The Series 4 gauge as the lab's M4-012 answered on 22 December 2026: it gives its model
+        // and serial number and refuses the settings list. It is read by request under the name
+        // it gave, and nobody is asked to type a model.
+        public static void Series4Named(string dir) {
+            var rig=new VirtualRig{AutoOutput=false};
+            Unit stand=rig.Units[1],m4=rig.Add("4012345",4,"M4-012");
+            m4.SelfNames=true;m4.Serial="3405678";
+            var known=new Roster();
+            var d=new Devices(dir,rig.List,rig.Connect,known);
+            try {
+                d.Monitor();
+                stand.Plugged=true;m4.Plugged=true;
+                Until(()=>d.Panel.Healthy&&d.Unassigned().Contains("4012345"),5500,"the gauge is listed");
+                known.Set("4012345",Role.Gauge);
+                Until(()=>d.Gauge.Healthy&&d.Using!=null,7000,"the gauge answers");
+                GaugeId g=known.Gauge("4012345");
+                if(!g.Basic||!g.Named||g.Model!="M4-012"||g.Serial!="3405678"||!m4.Sent.StartsWith("RM RS LIST ? LIST ? ")||m4.Lists!=2||
+                    !d.Gauge.Detail.Contains("M4-012 3405678")||!d.Gauge.Detail.Contains("read by request"))
+                    throw new Exception("A gauge that names itself and refuses LIST was not taken as one read by request: "+d.Gauge.Detail+" Sent: "+m4.Sent);
+                Thread.Sleep(4000);
+                if(m4.Lists!=2||m4.Distinct!="[RM][RS][LIST][?]"||known.Of("4012345")!=Role.Gauge||!d.Gauge.Healthy)
+                    throw new Exception("The settings list was asked for again, or the gauge was dropped: LIST "+m4.Lists+" times, sent "+m4.Distinct);
+                Console.WriteLine("PASS  A gauge that gives its model and serial number and refuses the settings list twice is read by request under its own name, and is not asked for the list again");
+
+                d.Begin(new Options(),new RunInfo{Specimen="M4 named"});
+                Until(()=>d.Active&&d.Current!=null&&d.Current.Count>25&&d.Current.Positions.Count>4,9000,"recording by request");
+                d.Stop=true;
+                Until(()=>!d.Active,4000,"the run stops");
+                Run r=d.Current;
+                string meta=File.ReadAllText(Path.Combine(r.Dir,"Instruments.txt"));
+                var saved=new Roster();saved.Clear();
+                foreach(var line in known.Lines())saved.Read(line.Key,line.Value);
+                GaugeId kept=saved.Gauge("4012345");
+                if(r.Note!=""||r.Model!="M4-012"||r.GaugeSerial!="3405678"||!r.Polled||r.Stats.Gaps!=0||!meta.Contains("Model=M4-012")||!meta.Contains("Gauge=3405678")||
+                    !meta.Contains("Protocol=polled")||kept==null||!kept.Basic||!kept.Named||kept.Model!="M4-012"||kept.Serial!="3405678"||rig.Unsafe)
+                    throw new Exception("The run from the named Series 4 gauge is wrong. "+r.Note+" "+meta);
+                m4.Model="M4-025";
+                Until(()=>!d.Gauge.Healthy&&d.Gauge.Detail.Contains("Unexpected gauge identity"),8000,"a changed model is refused");
+                m4.Model="M4-012";m4.Serial="3400000";
+                Until(()=>!d.Gauge.Healthy&&d.Gauge.Detail.Contains("3400000"),8000,"a changed serial number is refused");
+                m4.Serial="3405678";
+                Until(()=>d.Gauge.Healthy,7000,"the gauge is accepted again");
+                if(m4.Lists!=2||m4.Distinct!="[RM][RS][LIST][?]")throw new Exception("After the run the gauge was sent something else: LIST "+m4.Lists+" times, "+m4.Distinct);
+                Console.WriteLine("PASS  Its run carries the model and serial number the gauge gave, it is remembered that way, and it has to give the same answers at every connection");
             } finally {d.Close();Until(()=>d.Closed,5000,"release");}
         }
         // A Series 4 gauge in the real window: the model is asked for, and asked for again when the gauge is added a second time.
