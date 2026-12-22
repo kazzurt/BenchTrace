@@ -37,6 +37,14 @@ The record of the build is [BenchTrace 3.3 build and test record.txt](<Verificat
 - The decimals follow the gauge's reading for newtons, millinewtons and pounds-force, and stay between two and five.
 - The window drawn for a small gauge shows four decimals in the readout and the results without overflowing: `Verification/BenchTrace 3.0 screens/Layout Series 4 gauge.png`.
 
+### Checked after publishing, 22 December 2026
+
+On the development PC, in the agent's own session, against the published repository.
+
+- GitHub served the 3.3.0 list and the main-branch program about four minutes after the push.
+- `BenchChecks.exe --network` passed: the list names 3.3.0 and that version's program has the listed hash.
+- **The update the lab computer will make.** The published 3.2.0 program, fetched from its tag with the hash in its record, was run with `--update`. It replaced itself with the published 3.3.0 and kept 3.2.0 beside it as `.old`. The 3.3.0 program then started, and its first window removed the earlier one.
+
 ### Independent review
 
 An agent that did not write the change read it against seven rules: nothing changes for a Series 5 gauge BenchTrace knows; a Series 5 gauge can never be filed as a Series 4 by accident; the control panel is still sent only `x` and a device without a role nothing; a run read by request holds correct data; the gap limit is used consistently; the decimals stay in range and lose no precision; and no new exception or race. It confirmed five as written and found defects in two, fixed in this build:
