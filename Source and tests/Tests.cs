@@ -82,6 +82,14 @@ namespace BenchTrace {
             Require(gap.At(1.1).Near<0&&gap.At(.9).Near<0&&gap.At(1.26).Near<0&&gap.At(9).Near<0,"No extrapolation, long gaps or high latency");
             for(int i=0;i<100;i++)gap.Add(new Point(i*.004+(i>50?.5:0),i<51?i*.1:0,0,"0 N"));
             Require(gap.Stats.Gaps==1 && gap.Stats.Drop<0 && double.IsNaN(gap.Force[51].Mean),"Force gap resets detection");
+            // A gauge read by request answers more slowly than a stream, so its runs allow a longer silence.
+            Run slow=new Run(o),asked=new Run(o){Polled=true};
+            for(int i=0;i<40;i++){var pt=new Point(i*.07+(i>20?.4:0),i*.001,0,Format.N(i*.001,"0.0000")+" N");slow.Add(pt);asked.Add(pt);}
+            asked.Recalculate(o);slow.Recalculate(o);
+            Require(slow.Stats.Gaps==39&&asked.Stats.Gaps==1&&asked.GapLimit==.25&&asked.Digits==4&&slow.Digits==4&&a.Digits==2,
+                "Readings 70 ms apart are gaps in a stream and not in a run read by request, also after the run is worked out again, and a gauge that resolves 0.0001 N is shown to four decimals");
+            Require(Format.Digits("-0.05 N","N")==2&&Format.Digits("253.4 mN","N")==4&&Format.Digits("12.34 lbF","N")==2&&Format.Digits("0.11995 lbF","N")==5&&
+                Format.Digits("1234.5 N","N")==2&&Format.Digits("0.2534","N")==4&&Format.Digits("garbage","N")==2,"The decimals shown follow what the gauge's own reading resolves");
 
             var data=new PlotData();var view=new View{Zero=true,Speed=false,Mode=0};
             var s=data.Get(a,o,view,1030);
@@ -97,6 +105,13 @@ namespace BenchTrace {
             s=data.Get(a,o,view,1150);s.Gauge="M5-50 · COM11";s.Panel="Busy";s.GaugeOk=true;s.GaugeNow=-.15;
             Render(s,view,a,1280,790,"Layout calculated travel at 150 percent",1.5f);
             view.Mode=0;view.Speed=false;
+            // A small gauge: the same shape at one fiftieth of the force, as an M4-012 would send it.
+            Run small=new Run(o){Polled=true};
+            foreach(Travel pt in a.Positions)small.AddTravel(pt);
+            for(int i=0;i<a.Count;i+=6){Point pt=a.Force[i];small.Add(new Point(pt.T,pt.Y*.02,0,Format.N(pt.Y*.02,"0.0000")+" N"));}
+            var tiny=new PlotData().Get(small,o,view,1030);
+            tiny.Gauge="M4-012 · COM13";tiny.Panel="COM12";tiny.GaugeOk=tiny.PanelOk=true;tiny.GaugeNow=-.0002;tiny.LiveDigits=4;tiny.Note="Saved M4 01 2026-12-22 141500";
+            Render(tiny,view,small,1280,790,"Layout Series 4 gauge",1);
             var blank=data.Get(null,o,view,830);blank.Gauge="Offline";blank.Panel="Offline";blank.Note="";
             Render(blank,view,null,1280,790,"Layout nothing connected",1);
 
@@ -178,14 +193,18 @@ namespace BenchTrace {
             set.UpdateCheck=false;set.InstallOffer=false;
             set.Known.Set("5550001",Role.Gauge);set.Known.Learn(new GaugeId{Usb="5550001",Model="M5-100",Serial="5550001"});
             set.Known.Set("6660003",Role.NotUsed);set.Known.Set("8880004",Role.Panel);set.Known.Set("9990005",Role.Gauge);
+            set.Known.Set("4012345",Role.Gauge);set.Known.LearnBasic("4012345");set.Known.Name("4012345","M4-012");
+            set.Known.Set("4099999",Role.Gauge);set.Known.LearnBasic("4099999");
             set.Save();
             var again=AppSettings.Load(file);
             Require(again.Opt.Speed==254&&again.Opt.Window==9&&again.Opt.Show[(int)Field.Raw]&&again.SpeedUnit==1&&again.Operator=="KZ"&&again.Specimen=="FLX-A-04"&&
                 !again.Out.Report&&again.Out.Workbook&&again.View.Mode==1&&again.View.Mean&&again.View.Minutes==.25&&!again.View.All&&again.Folder==@"D:\Lab data"&&again.W==1300&&!again.UpdateCheck&&new AppSettings().UpdateCheck&&!again.InstallOffer&&new AppSettings().InstallOffer,
                 "Settings are remembered between sessions");
             Require(again.Known.Panel=="8880004"&&again.Known.Of(Roster.FirstPanel)==Role.None&&again.Known.Gauge("5550001").Name=="M5-100 5550001"&&
-                again.Known.Gauge(Roster.FirstGauge).Name=="M5-50 "+Roster.FirstGauge&&again.Known.Of("6660003")==Role.NotUsed&&again.Known.Of("9990005")==Role.None&&again.Known.Gauges().Count==2,
-                "The gauges, the control panel and the devices not to use are remembered between sessions, and a gauge that never named itself is not");
+                again.Known.Gauge(Roster.FirstGauge).Name=="M5-50 "+Roster.FirstGauge&&again.Known.Of("6660003")==Role.NotUsed&&again.Known.Of("9990005")==Role.None&&again.Known.Gauges().Count==4&&
+                again.Known.Gauge("4012345").Basic&&again.Known.Gauge("4012345").Name=="M4-012 4012345"&&again.Known.Gauge("4099999").Basic&&again.Known.Gauge("4099999").Model==""&&
+                !again.Known.Gauge("5550001").Basic,
+                "The gauges, the control panel and the devices not to use are remembered between sessions, with which gauges are read by request, and a gauge that never answered is not");
             again.Known.Set(Roster.FirstGauge,Role.NotUsed);again.Save();
             string old=Path.Combine(dir,"settings from 3.0.txt");
             File.WriteAllText(old,"Operator=KZ\r\nSpecimen=FLX-A-04\r\n");
@@ -364,11 +383,13 @@ namespace BenchTrace {
                     WorkbookTests.Run(Recorder.Folder(check,"Workbook test output"));
                     VirtualRig.Test(Recorder.Folder(check,"Simulated devices"));
                     VirtualRig.Swap(Recorder.Folder(check,"Gauge change"));
+                    VirtualRig.Series4(Recorder.Folder(check,"Series 4 gauge"));
                     // The window test comes before the menu test. Opening a menu with no message
                     // loop running leaves a Windows Forms message hook behind, and a fault raised
                     // inside that hook cannot be caught. The program itself never opens a menu that way.
                     VirtualRig.Window(screens,Recorder.Folder(check,"Window test recordings"));
                     VirtualRig.NewGauge(screens,Recorder.Folder(check,"New gauge window test"));
+                    VirtualRig.Series4Window(screens,Recorder.Folder(check,"Series 4 window test"));
                     VirtualRig.UpdateOffer(screens,Recorder.Folder(check,"Update window test"));
                     VirtualRig.Dialogs(screens);VirtualRig.MenuLifetime();
                 }

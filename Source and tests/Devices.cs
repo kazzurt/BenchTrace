@@ -47,9 +47,13 @@ namespace BenchTrace {
     // A gauge as it names itself, and the serial number in its USB identity that Windows knows it by.
     sealed class GaugeId {
         public string Usb="",Model="",Serial="";
+        // A gauge that answers only the reading request, as the Mark-10 Series 4 does. It cannot
+        // name itself, list its settings or stream, so its model is typed in by the user and it
+        // is read one request at a time.
+        public bool Basic;
         public int Tries;                         // connections that failed before it had named itself
-        public bool Proven {get{return Model!="";}}
-        public string Name {get{return Proven?Model+" "+Serial:"serial "+Usb;}}
+        public bool Proven {get{return Model!=""||Basic;}}
+        public string Name {get{return Model!=""?Model+" "+Serial:Basic?"gauge "+Serial:"serial "+Usb;}}
         public GaugeId Copy(){return (GaugeId)MemberwiseClone();}
     }
     // The Mark-10 USB devices BenchTrace may talk to. A gauge and a stand's control panel are the
@@ -113,6 +117,23 @@ namespace BenchTrace {
                 g.Model=Clean(seen.Model);g.Serial=Clean(seen.Serial);g.Tries=0;version++;
             }
         }
+        // A gauge that refused to name itself and answered the reading request is kept as one
+        // that is read by request. Its serial number is the one in its USB identity.
+        public void LearnBasic(string usb) {
+            lock(gate) {
+                GaugeId g=Find(usb??"");
+                if(g==null||g.Proven)return;
+                g.Basic=true;g.Serial=g.Usb;g.Tries=0;version++;
+            }
+        }
+        // The model of such a gauge, as the user read it from the label.
+        public void Name(string usb,string model) {
+            lock(gate) {
+                GaugeId g=Find(usb??"");
+                if(g==null||!g.Basic||g.Model==Clean(model))return;
+                g.Model=Clean(model);version++;
+            }
+        }
         // A device given the gauge role that has never named itself gets three connections.
         // True when this failure used the last of them and the role was taken away.
         public bool Failed(string usb) {
@@ -128,7 +149,7 @@ namespace BenchTrace {
             lock(gate) {
                 list.Add(new KeyValuePair<string,string>("ControlPanel",panel));
                 // A gauge that has not named itself is not saved: after a restart the question is asked again.
-                foreach(GaugeId g in gauges)if(g.Proven)list.Add(new KeyValuePair<string,string>("ForceGauge",g.Usb+"|"+g.Model+"|"+g.Serial));
+                foreach(GaugeId g in gauges)if(g.Proven)list.Add(new KeyValuePair<string,string>("ForceGauge",g.Usb+"|"+g.Model+"|"+g.Serial+(g.Basic?"|query":"")));
                 foreach(string s in unused)list.Add(new KeyValuePair<string,string>("NotUsed",s));
             }
             return list;
@@ -141,7 +162,8 @@ namespace BenchTrace {
                 if(key=="ControlPanel"){if(panel=="")panel=usb;}
                 else if(key=="ForceGauge") {
                     var g=new GaugeId{Usb=usb};
-                    if(a.Length>=3&&Clean(a[1])!=""&&Clean(a[2])!=""){g.Model=Clean(a[1]);g.Serial=Clean(a[2]);}
+                    if(a.Length>=4&&a[3].Trim()=="query"){g.Basic=true;g.Model=Clean(a[1]);g.Serial=Clean(a[2])!=""?Clean(a[2]):usb;}
+                    else if(a.Length>=3&&Clean(a[1])!=""&&Clean(a[2])!=""){g.Model=Clean(a[1]);g.Serial=Clean(a[2]);}
                     gauges.Add(g);
                 }
                 else if(key=="NotUsed")unused.Add(usb);
@@ -174,12 +196,18 @@ namespace BenchTrace {
         public void Dispose(){wire.Dispose();}
     }
 
+    // The gauge answered a command with an error code, such as *10 for a command it does not know.
+    sealed class Refused:IOException {
+        public Refused(string message):base(message){}
+    }
+
     sealed class Devices {
         const string USB=@"USB\VID_10C4&PID_83AA\";
         public readonly Link Gauge=new Link(), Panel=new Link();
         public readonly Roster Known;
         public volatile bool Quit,Stop,Active,Finishing,Starting;
         public volatile string Status="",LastFolder="",Folder;
+        public volatile int LiveDigits=2;         // decimals of a newton that the gauge in use resolves
         public volatile Run Current;
         Outputs outputs=new Outputs{Workbook=false,Report=false};
         public readonly object Gate=new object();
@@ -397,8 +425,33 @@ namespace BenchTrace {
         static string Ask(IWire p,string cmd) {
             p.Write(cmd+"\r");
             string ans=p.ReadLine().Trim();
-            if(ans.StartsWith("*"))throw new IOException(cmd+" returned "+ans);
+            if(ans.StartsWith("*"))throw new Refused(cmd+" returned "+ans);
             return ans;
+        }
+        // The number of decimals in a reading as the gauge sent it.
+        static int Places(string raw) {
+            string s=raw.Trim();int cut=s.IndexOfAny(new char[]{' ','\t'});
+            string number=cut<0?s:s.Substring(0,cut);int dot=number.IndexOf('.');
+            return dot<0?0:number.Length-dot-1;
+        }
+        // Waits until nothing more is arriving and drops what did. A request is only sent into a
+        // silent line, so its answer cannot be the tail of something else.
+        static void Settle(IWire p) {
+            double until=Now+.5;
+            for(int quiet=0;quiet<2&&Now<until;) {
+                if(p.BytesToRead>0){p.SkipPending();quiet=0;}else quiet++;
+                Thread.Sleep(12);
+            }
+        }
+        // The one request a Series 4 gauge understands: the reading on its display. The answer
+        // has to carry its unit, because nothing else says what the number means.
+        static double Reading(IWire p,out string unit,out string raw) {
+            Settle(p);
+            raw=Ask(p,"?");
+            double y;
+            if(!Format.Value(raw,out y,out unit))throw new IOException("Unexpected answer to the reading request: "+raw);
+            if(unit=="")throw new IOException("The gauge sends readings without a unit. Set its Data Format to Numeric + Units.");
+            return y*Format.Newton(unit);
         }
         static string FieldOf(string s,string prefix) {
             foreach(string x in s.Split(';'))if(x.StartsWith(prefix,StringComparison.Ordinal))return x;
@@ -488,6 +541,83 @@ namespace BenchTrace {
                 }
             } finally {Gauge.Active=false;}
         }
+        // A gauge that is read by request. There is no stream to start or stop and no settings
+        // list to check: the mode, the filters and the polarity are whatever is set on the gauge.
+        void RecordBasic(IWire p,Run r,GaugeId gauge,string unit,string detail,int places) {
+            r.Model=gauge.Model;r.GaugeSerial=gauge.Serial;r.PanelSerial=Known.Panel;r.Unit=unit;r.Polled=true;
+            r.Setup="Read with the ? request. Mode, filters and polarity are as set on the gauge.";
+            Gauge.Active=true;
+            try {
+                using(recorder=new Recorder(r,Folder)) {
+                    lock(io){firstTravel.Reset();origin=0;before.Clear();capture=true;}
+                    try {
+                        if(Panel.Port!="")firstTravel.WaitOne(400);
+                        if(Stop||Quit)return;
+                        Starting=false;Status="Recording";
+                        Poll(p,r,detail,places);
+                    } finally {
+                        lock(io)capture=false;
+                        Finishing=true;
+                    }
+                }
+            } finally {Gauge.Active=false;}
+        }
+        // One request, one reading, as fast as the gauge answers. Each reading is timed at the
+        // middle of its request, as the travel readings are. An answer is kept only if it is a
+        // value with the run's unit and the gauge's usual number of decimals. Anything else is
+        // the tail of a cut line, an error code or a line the gauge sent by itself: it is left
+        // out, counted, and the line is left to fall silent before the next request.
+        void Poll(IWire p,Run r,string detail,int places) {
+            p.ReadTimeout=400;
+            double last=Now,newton=Format.Newton(r.Unit);
+            bool settle=true;int dropped=0,row=0;
+            try {
+                while(!Stop&&!Quit) {
+                    if(Now-last>1.5)throw new IOException(row>0?"The gauge's answers could not be read. Check its Data Format.":"The gauge stopped answering. Check cable and power.");
+                    if(settle||p.BytesToRead>0){Settle(p);settle=false;}
+                    double begin=Now;
+                    p.Write("?\r");
+                    string raw;
+                    try{raw=p.ReadLine().Trim();}
+                    catch(TimeoutException) {
+                        // The answer may only be late. It is waited for and dropped, so that it
+                        // cannot be taken for the answer to the next request.
+                        try{p.ReadLine();}catch(TimeoutException){}
+                        settle=true;continue;
+                    }
+                    double end=Now;long utc=Utc();
+                    double y=0,factor=0;string unit="";
+                    bool good=raw.Length>0&&!raw.StartsWith("*")&&Format.Value(raw,out y,out unit)&&unit!="";
+                    if(good)try{factor=Format.Newton(unit);}catch(FormatException){good=false;}
+                    // Another unit is a setting changed on the gauge during the run, and that ends the run.
+                    if(good&&factor!=newton) {
+                        File.WriteAllText(Path.Combine(r.Dir,"Unexpected reply.txt"),raw);
+                        throw new IOException("The gauge's unit changed during the run: "+raw);
+                    }
+                    if(!good||Places(raw)!=places) {
+                        dropped++;settle=true;
+                        if(++row>20) {
+                            File.WriteAllText(Path.Combine(r.Dir,"Unexpected reply.txt"),raw);
+                            throw new IOException("The gauge's answers could not be read: "+raw);
+                        }
+                        continue;
+                    }
+                    row=0;
+                    double t=(begin+end)/2,n=y*factor;
+                    if(origin==0)lock(io) {
+                        origin=t;
+                        foreach(var item in before){Travel a=item;a.T-=origin;AddTravel(a);}
+                        before.Clear();
+                    }
+                    var point=new Point(t-origin,n,utc,raw);
+                    lock(Gate) r.Add(point);
+                    recorder.Write(point);
+                    Gauge.Status("Ready",detail,true,n);last=end;
+                }
+            } finally {
+                if(dropped>0)r.Note+=" "+dropped+(dropped==1?" unreadable answer was":" unreadable answers were")+" left out.";
+            }
+        }
         // An already streaming gauge has no quiet interval in which to read LIST.
         // Observe at idle. Only interrupt a recognized stream after Start run.
         bool CheckIncoming(IWire p,bool run,string id) {
@@ -506,6 +636,7 @@ namespace BenchTrace {
                 if(valid<2)continue;
                 if(!run) {
                     GaugeId known=Known.Gauge(id);
+                    LiveDigits=Format.Digits(raw,unit);
                     Gauge.Status("Ready",p.PortName+" • "+(known==null?id:known.Name)+" • Already streaming "+raw+
                         ". Start run verifies mode, unit and polarity before saving.",true,newtons);
                     return true;
@@ -520,12 +651,29 @@ namespace BenchTrace {
             string[] words=reply.Trim().Split(new[]{' ','\t'},StringSplitOptions.RemoveEmptyEntries);
             return words.Length<2?"":words[words.Length-1];
         }
+        // What a device that has not named itself before turns out to be. True: it names itself,
+        // as a Series 5 does, and seen holds its answers. False: it is a gauge read by request.
+        // Only RM decides that, and only twice over: RM refused or unanswered, the reading
+        // request answered, and RM refused or unanswered again. One slow or garbled answer does
+        // not make a Series 5 gauge into something else, and a failure of RS is just a failure.
+        static bool Names(IWire p,GaugeId known,out GaugeId seen) {
+            seen=new GaugeId{Usb=known.Usb};
+            for(int attempt=0;;attempt++) {
+                try{seen.Model=LastWord(Ask(p,"RM"));break;}
+                catch(Refused){if(attempt>0)return false;}
+                catch(TimeoutException){if(attempt>0)return false;}
+                string unit,raw;
+                Reading(p,out unit,out raw);
+            }
+            if(!ModelWord.IsMatch(seen.Model))throw new IOException(Mismatch(known,seen.Model));
+            seen.Serial=LastWord(Ask(p,"RS"));
+            if(!SerialWord.IsMatch(seen.Serial)||!HasDigit(seen.Serial))throw new IOException(Mismatch(known,seen.Model+" "+seen.Serial));
+            return true;
+        }
         // The gauge names itself before anything else is asked of it. One that BenchTrace has
         // used before must give the same model and serial number as it did then.
-        GaugeId Identify(IWire p,string usb) {
-            GaugeId known=Known.Gauge(usb);
-            if(known==null)throw new IOException("This device no longer has the role of force gauge.");
-            var seen=new GaugeId{Usb=usb};
+        GaugeId Identify(IWire p,GaugeId known) {
+            var seen=new GaugeId{Usb=known.Usb};
             seen.Model=LastWord(Ask(p,"RM"));
             if(known.Proven?seen.Model!=known.Model:!ModelWord.IsMatch(seen.Model))throw new IOException(Mismatch(known,seen.Model));
             seen.Serial=LastWord(Ask(p,"RS"));
@@ -550,22 +698,46 @@ namespace BenchTrace {
                     using(var p=new Guarded(connect(Gauge,id),Known,id,Role.Gauge)) {
                         opened=true;
                         Thread.Sleep(170);
-                        if(!CheckIncoming(p,run,id)) {
-                            GaugeId gauge=Identify(p,id);
-                            string settings=Ask(p,"LIST"),unit;bool inv;
-                            // A settings list is proof enough of a gauge, even one in a mode BenchTrace cannot record from.
-                            if(settings.Split(';').Length>=6)Known.Learn(gauge);
-                            int prior=Setup(settings,out unit,out inv);
-                            double n=ReadForce(Ask(p,"?C"),unit,inv);
-                            string detail=p.PortName+" • "+gauge.Model+" "+gauge.Serial+" • "+settings;
-                            Gauge.Status("Ready",detail,true,n);
-                            if(run)Record(p,Current,gauge,settings,unit,inv,prior,detail);
+                        GaugeId gauge=Known.Gauge(id);
+                        if(gauge==null)throw new IOException("This device no longer has the role of force gauge.");
+                        // A gauge read by request does not stream. A line from its DATA key is dropped.
+                        if(gauge.Basic)p.SkipPending();
+                        if(gauge.Basic||!CheckIncoming(p,run,id)) {
+                            bool basic=gauge.Basic;
+                            if(!basic) {
+                                if(gauge.Proven)gauge=Identify(p,gauge);
+                                else {
+                                    GaugeId seen;
+                                    if(Names(p,gauge,out seen))gauge=seen;else basic=true;
+                                }
+                            }
+                            if(basic) {
+                                string unit,raw;
+                                double n=Reading(p,out unit,out raw);
+                                if(!gauge.Basic){Known.LearnBasic(id);gauge=Known.Gauge(id)??gauge;}
+                                LiveDigits=Format.Digits(raw,unit);
+                                string detail=p.PortName+" • "+gauge.Name+" • read by request, in "+unit;
+                                Gauge.Status("Ready",detail,true,n);
+                                if(run)RecordBasic(p,Current,gauge,unit,detail,Places(raw));
+                            } else {
+                                string settings=Ask(p,"LIST"),unit;bool inv;
+                                // A settings list is proof enough of a gauge, even one in a mode BenchTrace cannot record from.
+                                if(settings.Split(';').Length>=6)Known.Learn(gauge);
+                                int prior=Setup(settings,out unit,out inv);
+                                string raw=Ask(p,"?C");
+                                double n=ReadForce(raw,unit,inv);
+                                LiveDigits=Format.Digits(raw,unit);
+                                string detail=p.PortName+" • "+gauge.Model+" "+gauge.Serial+" • "+settings;
+                                Gauge.Status("Ready",detail,true,n);
+                                if(run)Record(p,Current,gauge,settings,unit,inv,prior,detail);
+                            }
                         }
                     }
                 } catch(Exception ex) {
                     Fault(Gauge,ex);error=ex.Message;
                     if(opened&&Known.Failed(id))
-                        Tell("Serial "+id+" is no longer used as a gauge. "+(ex is TimeoutException?"It gave no answer. Check that its baud rate is 115,200.":ex.Message));
+                        Tell(ex is TimeoutException?"Serial "+id+" gave no answer and is no longer used. On the gauge: Serial/USB Settings, USB selected, baud rate 115,200.":
+                            "Serial "+id+" is no longer used as a gauge. "+ex.Message);
                 }
                 if(run) {
                     Run r=Current;Finishing=true;Starting=false;

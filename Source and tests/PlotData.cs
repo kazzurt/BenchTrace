@@ -30,6 +30,7 @@ namespace BenchTrace {
     sealed class Snapshot {
         public double Left,Right,Duration,Rate,Last=double.NaN,Delta=double.NaN,Absolute=double.NaN;
         public int Count,TravelCount,Gaps;
+        public int Digits=2,LiveDigits=2,GapMs=50;   // decimals of a newton for the run and for the gauge now, and what counts as a gap
         public readonly List<Vertex> Line=new List<Vertex>();
         public Vertex? Compression,Tension,Drop;
         public Options Opt;
@@ -90,6 +91,7 @@ namespace BenchTrace {
             int recent=r.Lower(r.End-2);
             if(s.Duration-r.Force[recent].T>.25)s.Rate=(s.Count-recent-1)/(s.Duration-r.Force[recent].T);
             var stats=r.Stats;s.Gaps=stats.Gaps;s.Low=r.Setup.Contains(";B3");
+            s.Digits=r.Digits;s.GapMs=(int)Math.Round(r.GapLimit*1000);
             if(stats.Compression>=0)s.Compression=new Vertex(r,stats.Compression);
             if(stats.Tension>=0)s.Tension=new Vertex(r,stats.Tension);
             if(stats.Drop>=0)s.Drop=new Vertex(r,stats.Drop);

@@ -33,7 +33,8 @@ namespace BenchTrace {
                 motion.WriteLine("panel_elapsed_s,received_utc,position_mm,round_trip_ms,panel_raw");
                 motion.Flush();
                 File.WriteAllLines(Path.Combine(r.Dir,"Instruments.txt"),new[]{"Model="+r.Model,"Gauge="+r.GaugeSerial,"Setup="+r.Setup,
-                    "Panel="+r.PanelSerial,"Timing=PC monotonic time relative to first force reading. Travel times use request midpoints."});
+                    "Panel="+r.PanelSerial,"Timing=PC monotonic time relative to first force reading. "+(r.Polled?"Force and travel":"Travel")+" times use request midpoints.",
+                    "Protocol="+(r.Polled?"polled":"stream")});
                 // Written at the start, so a run that is cut off keeps its identity and its analysis settings.
                 Files.WriteInfo(r,r.Dir);
                 Files.WriteSettings(r.Opt,r.Dir);
@@ -197,6 +198,7 @@ namespace BenchTrace {
                     if(s.StartsWith("Model=")) r.Model=s.Substring(6);
                     if(s.StartsWith("Setup="))r.Setup=s.Substring(6);
                     if(s.StartsWith("Panel="))r.PanelSerial=s.Substring(6);
+                    if(s.StartsWith("Protocol="))r.Polled=s.Substring(9).Trim()=="polled";
                 }
                 ReadInfo(r,dir);
                 string travel=Path.Combine(dir,"Raw travel.csv");
@@ -348,7 +350,7 @@ namespace BenchTrace {
                     w.WriteLine("Specimen: "+r.Info.Specimen+"   Operator: "+r.Info.Operator+"   Started: "+(r.Info.Started==DateTime.MinValue?"":r.Info.Started.ToString("yyyy-MM-dd HH:mm:ss",Format.Inv)));
                     w.WriteLine("Notes: "+r.Info.Notes.Replace("\r\n"," / ").Replace("\n"," / "));
                     w.WriteLine("Recorded with: "+(r.Info.Software==""?"not stated in the source files":r.Info.Software));
-                    w.WriteLine("Force readings: "+r.Count+"   Travel replies: "+r.Positions.Count+"   Force gaps >50 ms: "+s.Gaps);
+                    w.WriteLine("Force readings: "+r.Count+"   Travel replies: "+r.Positions.Count+"   Force gaps >"+(int)Math.Round(r.GapLimit*1000)+" ms: "+s.Gaps);
                     w.WriteLine("Gauge: "+r.Model+" "+r.GaugeSerial+"   Settings: "+r.Setup);
                     w.WriteLine("Travel controller: "+(r.Positions.Count==0?"No samples":r.PanelSerial));
                     w.WriteLine("Measured origin (mm): "+Format.N(r.Baseline)+" at "+Format.N(r.BaselineTime)+" s");

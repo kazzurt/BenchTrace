@@ -37,7 +37,7 @@ A lab bench PC running Windows 11 Pro, with the gauge and the control panel each
 
 ## Capabilities and Constraints
 
-- Mark-10 gauges and the stand's control panel are found by the serial number in their USB identity and used only in the role a person gave them. A new installation knows gauge M5-50 serial 3927403 and control panel 4194239. Both at 115200 baud. Only the M5-50 has been connected.
+- Mark-10 gauges and the stand's control panel are found by the serial number in their USB identity and used only in the role a person gave them. A new installation knows gauge M5-50 serial 3927403 and control panel 4194239. Both at 115200 baud. Series 5 gauges name themselves and stream. Series 4 gauges are read one request at a time and named by the user.
 - Force at about 256 readings per second. Travel polled about 40 times per second and interpolated to each force reading.
 - Compression is positive, tension negative.
 - Raw logs are written during the run. Tables are written when the run stops.

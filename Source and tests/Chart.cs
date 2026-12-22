@@ -202,7 +202,7 @@ namespace BenchTrace {
                 float by=Math.Max(plot.Top+2,Math.Min(plot.Bottom-bh-2,cross.Y-bh-12));
                 c.Fill(Theme.Surface,bx,by,bw,bh,4);c.Frame(Theme.HairStrong,bx,by,bw,bh,4);
                 string[] names={"Force",v.Speed?"Calculated travel":"Displacement","Time"};
-                string[] values={Format.F(nearest.Y)+" N",Format.F(v.Speed?nearest.Calc:nearest.Relative,3)+" mm",Format.F(nearest.T,3)+" s"};
+                string[] values={Format.F(nearest.Y,f.Digits)+" N",Format.F(v.Speed?nearest.Calc:nearest.Relative,3)+" mm",Format.F(nearest.T,3)+" s"};
                 for(int i=0;i<3;i++) {
                     c.Text(names[i],bx+11,by+16+i*21,110,12,Theme.Ink2);
                     c.Number(values[i],bx+bw-11,by+16+i*21,13,Theme.Ink,i==0?1:0);

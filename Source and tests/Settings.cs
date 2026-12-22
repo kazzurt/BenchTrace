@@ -330,6 +330,35 @@ namespace BenchTrace {
         }
     }
 
+    // The model of a gauge that cannot report it, typed once from its label.
+    sealed class ModelForm:Dialog {
+        public string Model="";
+        // Gives the model, or null when the user backs out. The tests answer in its place.
+        public static Func<IWin32Window,string,string,string> Ask=AskUser;
+        static string AskUser(IWin32Window owner,string usb,string current) {
+            if(Quiet.On)return null;
+            using(var form=new ModelForm(usb,current))return form.ShowDialog(owner)==DialogResult.OK?form.Model:null;
+        }
+        public ModelForm(string usb,string current):base(App.Name+" gauge model",452,334) {
+            Note("The gauge with serial number "+usb+" answers only the reading request, as the Mark-10 Series 4 gauges do. It cannot report its model, so enter it here.",16,12,420,50);
+            Caption("Model on its label",16,70,150);
+            var box=Put(new TextBox(),172,70,150,23,current);box.MaxLength=24;
+            Heading("Before recording with this gauge",16,110,420);
+            var steps=Put(new Label(),16,132,420,128,"Put it in real-time mode (RT), not a peak mode. Under Serial/USB Settings select USB, and under Data Format select "+
+                "Numeric + Units with Invert Polarity and Omit Polarity off.\n\n"+App.Name+" cannot read these settings from this gauge, so it cannot check them. "+
+                "Readings are taken one request at a time, which is slower than a Series 5 gauge's stream.");
+            steps.UseMnemonic=false;
+            var error=Put(new Label(),16,266,420,16);error.ForeColor=Color.FromArgb(0xB3,0x1B,0x1B);error.UseMnemonic=false;
+            Button ok,cancel;Buttons(out ok,out cancel);
+            ok.Click+=delegate {
+                string typed=box.Text.Trim();
+                if(typed==""){error.Text="Enter the model, for example M4-012.";box.Focus();return;}
+                Model=typed;DialogResult=DialogResult.OK;
+            };
+            Finish();
+        }
+    }
+
     // Which Mark-10 device is the force gauge and which is the stand's control panel.
     sealed class InstrumentsForm:Dialog {
         // Only what the user changed is kept, in order. It is applied to the live list on OK, so
@@ -339,7 +368,7 @@ namespace BenchTrace {
         Roster Result;
         readonly Func<Dictionary<string,string>> present;
         readonly ListView list=new ListView();
-        readonly Button asGauge,asPanel,unused;
+        readonly Button asGauge,asPanel,unused,model;
         readonly Timer watch=new Timer();
         string shown="";
         // Asked before a device is given the gauge role, because gauge queries are then sent to it.
@@ -363,13 +392,22 @@ namespace BenchTrace {
             asGauge=Put(new Button(),16,198,170,26,"Use as the force gauge");
             asPanel=Put(new Button(),194,198,176,26,"Use as the control panel");
             unused=Put(new Button(),378,198,100,26,"Do not use");
+            model=Put(new Button(),486,198,86,26,"Model…");
             Heading("To change the gauge",16,242,400);
             var steps=Put(new Label(),16,264,608,84,"Connect the new gauge and switch it on. Leave it on its measurement screen in real-time mode with signed output, "+
-                "with its baud rate at 115,200. Select it in the list, then Use as the force gauge. "+App.Name+" reads the model from the gauge.\n\n"+
+                "with its baud rate at 115,200. Select it in the list, then Use as the force gauge. "+App.Name+" reads the model from a Series 5 gauge. "+
+                "A Series 4 gauge cannot report it: enter it with Model.\n\n"+
                 "A gauge set up before is recognised as soon as it is connected. Connect one gauge at a time.");
             steps.UseMnemonic=false;
             Button ok,cancel;Buttons(out ok,out cancel);ok.DialogResult=DialogResult.OK;
             asGauge.Click+=delegate{Give(Role.Gauge);};asPanel.Click+=delegate{Give(Role.Panel);};unused.Click+=delegate{Give(Role.NotUsed);};
+            // The model of a gauge that cannot report it goes straight into the list in use. It is not one of the role changes that wait for OK.
+            model.Click+=delegate {
+                GaugeId g=live.Gauge(Selected);
+                if(g==null||!g.Basic)return;
+                string typed=ModelForm.Ask(this,g.Usb,g.Model);
+                if(typed!=null){live.Name(g.Usb,typed);Fill();}
+            };
             list.SelectedIndexChanged+=delegate{Enable();};
             watch.Interval=700;
             watch.Tick+=delegate{if(Signature()!=shown)Fill();};
@@ -403,7 +441,7 @@ namespace BenchTrace {
                 Role role=Result.Of(usb);GaugeId g=Result.Gauge(usb);string port;
                 var row=new ListViewItem(usb){Tag=usb};
                 row.SubItems.Add(role==Role.Gauge?"Force gauge":role==Role.Panel?"Control panel":role==Role.NotUsed?"Not used":"New, no role yet");
-                row.SubItems.Add(g==null?"":g.Proven?g.Model:"Not read yet");
+                row.SubItems.Add(g==null?"":g.Model!=""?g.Model:g.Basic?"Not entered":"Not read yet");
                 row.SubItems.Add(here.TryGetValue(usb,out port)?"Connected, "+port:"Not connected");
                 list.Items.Add(row);
                 if(usb==keep)row.Selected=true;
@@ -414,6 +452,8 @@ namespace BenchTrace {
         void Enable() {
             string usb=Selected;Role role=Result.Of(usb);
             asGauge.Enabled=usb!=""&&role!=Role.Gauge;asPanel.Enabled=usb!=""&&role!=Role.Panel;unused.Enabled=usb!=""&&role!=Role.NotUsed;
+            GaugeId known=live.Gauge(usb);
+            model.Enabled=role==Role.Gauge&&known!=null&&known.Basic;
         }
         void Give(Role role) {
             string usb=Selected;

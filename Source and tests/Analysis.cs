@@ -8,7 +8,7 @@ namespace BenchTrace {
         // A trial build that believes it is older, to try the update on the real network. Never published.
         public const string Name="BenchTrace", Version="3.1.99";
 #else
-        public const string Name="BenchTrace", Version="3.2.0";
+        public const string Name="BenchTrace", Version="3.3.0";
 #endif
         public static string Title {get{return Name+" "+Version;}}
     }
@@ -80,6 +80,18 @@ namespace BenchTrace {
             string s=raw.Trim(); int i=s.IndexOfAny(new char[]{' ','\t'});
             unit=i<0?"":s.Substring(i).Trim();
             return Num(i<0?s:s.Substring(0,i),out value);
+        }
+        // Decimals of a newton worth showing for a gauge, from a reading as the gauge sent it:
+        // what the reading resolves, between 2 and 5. "0.2534 N" gives 4, "-0.05 N" gives 2.
+        public static int Digits(string raw,string unit) {
+            try {
+                string s=(raw??"").Trim();int cut=s.IndexOfAny(new char[]{' ','\t'});
+                string number=cut<0?s:s.Substring(0,cut),own=cut<0?"":s.Substring(cut).Trim();
+                int dot=number.IndexOf('.');
+                double step=Math.Pow(10,-(dot<0?0:number.Length-dot-1))*Newton(own!=""?own:unit);
+                if(!(step>0))return 2;
+                return Math.Max(2,Math.Min(5,(int)Math.Ceiling(-Math.Log10(step)-.3)));
+            } catch(FormatException){return 2;}
         }
         public static string Csv(string s) {return "\""+(s??"").Replace("\"","\"\"")+"\"";}
         public static string Stamp(long utc) {return utc==0?"":DateTime.FromFileTimeUtc(utc).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",Inv);}
@@ -173,9 +185,9 @@ namespace BenchTrace {
         public const double Gap=.05;
         readonly DropTest pos=new DropTest(),neg=new DropTest();
         double sum; int since;
-        public void Add(List<Point> a,int i,Options o) {
+        public void Add(List<Point> a,int i,Options o,double gap=Gap) {
             Point s=a[i];
-            if(i>0 && s.T-a[i-1].T>Gap) { Gaps++; sum=0; since=0; pos.Reset();neg.Reset(); }
+            if(i>0 && s.T-a[i-1].T>gap) { Gaps++; sum=0; since=0; pos.Reset();neg.Reset(); }
             s.Segment=Gaps;
             if(s.Y>0 && (Compression<0 || s.Y>a[Compression].Y)) Compression=i;
             if(s.Y<0 && (Tension<0 || s.Y<a[Tension].Y)) Tension=i;
@@ -199,17 +211,27 @@ namespace BenchTrace {
         public string Problems=""; // files the last export could not write; rebuilt on every export
         public double Baseline=double.NaN, BaselineTime=double.NaN;
         public const double MaxGap=.20,MaxRtt=.12;
+        // A gauge that only answers the reading request is read one request at a time. Its
+        // readings come more slowly than a stream's, so a longer silence counts as a gap.
+        public bool Polled;
+        public const double PolledGap=.25;
+        public double GapLimit {get{return Polled?PolledGap:Metrics.Gap;}}
+        // Decimals of a newton worth showing for this run, judged from its first readings.
+        int digits=2,judged;
+        public int Digits {get{return digits;}}
         public int Count {get{return Force.Count;}}
         public double End {get{return Count==0?0:Force[Count-1].T;}}
         public Run(Options o){Opt=o.Copy();}
         public void Add(Point p) {
             if(p.T<End)throw new FormatException("Non-monotonic force timestamp.");
-            Force.Add(p);Stats.Add(Force,Count-1,Opt);
+            Force.Add(p);
+            if(judged<40){judged++;digits=Math.Max(digits,Format.Digits(p.Raw,Unit));}
+            Stats.Add(Force,Count-1,Opt,GapLimit);
             if(Count==1)SetOrigin();
         }
         public void Recalculate(Options next) {
             Opt=next.Copy(); Stats=new Metrics();
-            for(int i=0;i<Count;i++) Stats.Add(Force,i,Opt);
+            for(int i=0;i<Count;i++) Stats.Add(Force,i,Opt,GapLimit);
         }
         public void AddTravel(Travel t) {
             if(Positions.Count>0) {

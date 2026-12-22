@@ -1,4 +1,4 @@
-# BenchTrace 3.2
+# BenchTrace 3.3
 
 BenchTrace records force from a Mark-10 force gauge and crosshead travel from the stand's control panel on one clock. It reads both instruments. It never moves the stand, zeroes an instrument or clears the gauge's peaks.
 
@@ -50,7 +50,8 @@ Tools, Files written when a run stops turns the table, the workbook and the repo
 - Stop any recording. Disconnect the gauge in use, connect the other one and switch it on. Connect one gauge at a time.
 - Leave the new gauge on its measurement screen in real-time mode with signed output, with its baud rate at 115,200.
 - A gauge used before is recognised by itself, and the band shows its model.
-- For a gauge BenchTrace has not seen, a yellow bar asks: New Mark-10 device. Is it a force gauge? Check the serial number in the bar against the label on the gauge, then select Use as the force gauge. BenchTrace reads the model from the gauge, and each run's files name the gauge it was recorded with.
+- For a gauge BenchTrace has not seen, a yellow bar asks: New Mark-10 device. Is it a force gauge? Check the serial number in the bar against the label on the gauge, then select Use as the force gauge. BenchTrace reads the model from a Series 5 gauge, and each run's files name the gauge it was recorded with.
+- A Series 4 gauge (M4) cannot report its model. A bar asks for it: select Enter the model and type what is on the label. BenchTrace cannot check this gauge's settings, so set them on the gauge: real-time mode, USB selected, baud rate 115,200, and Data Format Numeric + Units with Invert Polarity and Omit Polarity off. It is read one request at a time, which is slower than a Series 5.
 - Tools, Instruments lists every Mark-10 device and its role. BenchTrace sends nothing to a device that has no role, and asks the control panel only for its position.
 - The first-drop limits in Test setup are in newtons. Review them when the new gauge has another capacity.
 

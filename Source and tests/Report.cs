@@ -70,7 +70,7 @@ namespace BenchTrace {
                 if(at[i]<0)c.Text("not found",ends[0]-130,cy,130,12,Theme.Ink3,0,2);
                 else {
                     Point p=r.Force[at[i]];double d=v.Speed?o.Estimate(p.T):r.At(p.T).Mm-r.Baseline;
-                    c.Number(Format.F(p.Y),ends[0],cy,13,Theme.Ink,1);
+                    c.Number(Format.F(p.Y,r.Digits),ends[0],cy,13,Theme.Ink,1);
                     if(double.IsNaN(d))c.Text("—",ends[1]-30,cy,30,12,Theme.Ink3,0,2);else c.Number(Format.F(d,3),ends[1],cy,13,Theme.Ink);
                     c.Number(Format.F(p.T,3),ends[2],cy,13,Theme.Ink);
                     c.Number((at[i]+1).ToString(Format.Inv),ends[3],cy,13,Theme.Ink);
@@ -85,7 +85,7 @@ namespace BenchTrace {
             Pair(c,"Duration",Format.F(r.End,2)+" s",l,ref ly,half);
             Pair(c,"Force readings",r.Count.ToString("N0",Format.Inv)+(r.End>0?"  ("+Format.F((r.Count-1)/r.End,0)+" per second)":""),l,ref ly,half);
             Pair(c,"Travel readings",r.Positions.Count==0?"none":r.Positions.Count.ToString("N0",Format.Inv),l,ref ly,half);
-            Pair(c,"Gaps over 50 ms",r.Stats.Gaps.ToString(Format.Inv),l,ref ly,half);
+            Pair(c,"Gaps over "+(int)Math.Round(r.GapLimit*1000)+" ms",r.Stats.Gaps.ToString(Format.Inv),l,ref ly,half);
             Pair(c,"Travel shown",v.Mode!=0?"not plotted":v.Speed?"calculated from speed":"measured by the controller",l,ref ly,half);
             Pair(c,"Crosshead speed",o.Speed==0?"not entered":Format.N(o.Speed,"0.####")+" mm/min"+(o.Delay>0?" from "+Format.N(o.Delay)+" s":""),l,ref ly,half);
 

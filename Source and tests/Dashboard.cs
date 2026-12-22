@@ -207,7 +207,7 @@ namespace BenchTrace {
             Vertex a=at.Value;double d=v.Speed?a.Calc:a.Relative;
             // The newest reading has no later travel reply to interpolate to yet. Show the latest travel for it.
             if(double.IsNaN(d)&&!v.Speed&&f.Active&&a.T>=f.Duration-Run.MaxGap)d=f.Delta;
-            c.Number(Format.F(a.Y),c1,y,14,Theme.Ink,1);
+            c.Number(Format.F(a.Y,f.Digits),c1,y,14,Theme.Ink,1);
             if(double.IsNaN(d))c.Text("—",c2-20,y,20,13,Theme.Ink3,0,2);else c.Number(Format.F(d,3),c2,y,13,Theme.Ink);
             c.Number(Format.F(a.T,3),c3,y,13,Theme.Ink);
         }
@@ -222,7 +222,7 @@ namespace BenchTrace {
             // Set to the right, over the column of values below it, with the unit fixed in place.
             c.Text("N",l+iw-22,cy+8,22,22,Theme.Ink2,0,2);
             if(double.IsNaN(force))c.Text("—",l+iw-96,cy,64,40,Theme.Ink3,0,2);
-            else c.Number(Format.F(force),l+iw-30,cy,52,Theme.Ink,1);
+            else c.Number(Format.F(force,running&&f.Count>0?f.Digits:f.LiveDigits),l+iw-30,cy,52,Theme.Ink,1);
             cy+=40;
             bool calc=v.Speed;
             double travel=running?(calc?(f.Count>0?f.Opt.Estimate(f.Duration):double.NaN):f.Delta):double.NaN;
@@ -240,7 +240,7 @@ namespace BenchTrace {
             cy+=28;Result(3,"First drop candidate",f.Drop,l,cy,iw,"");
             c.Hair(Theme.Hair,l,cy+14,l+iw,cy+14);
             cy+=30;
-            string warning=(f.Low?"Gauge battery at minimum when the run started. ":"")+(f.Gaps>0?f.Gaps+(f.Gaps==1?" gap":" gaps")+" over 50 ms in the force readings.":"");
+            string warning=(f.Low?"Gauge battery at minimum when the run started. ":"")+(f.Gaps>0?f.Gaps+(f.Gaps==1?" gap":" gaps")+" over "+f.GapMs+" ms in the force readings.":"");
             if(warning!=""){c.Icon("alert",l+7,cy,13,Theme.NoticeInk);c.Text(warning.Trim(),l+20,cy+.5f,iw-20,12,Theme.NoticeInk);cy+=24;}
 
             float bottom=y+height;

@@ -4,7 +4,7 @@ BenchTrace records force from a Mark-10 force gauge and crosshead travel from th
 
 ![BenchTrace during a recording](Source%20and%20tests/Verification/BenchTrace%203.0%20screens/Window%20recording.png)
 
-Version 3.2.0, built and tested on 64-bit Windows 11 with a Mark-10 M5-50 gauge. It is one program file. It runs on the .NET Framework that is part of Windows, so the only other thing the computer needs is the Mark-10 USB driver.
+Version 3.3.0, built and tested on 64-bit Windows 11 with a Mark-10 M5-50 gauge. It reads Mark-10 Series 5 gauges (M5) and, from this version, Series 4 gauges (M4). It is one program file. It runs on the .NET Framework that is part of Windows, so the only other thing the computer needs is the Mark-10 USB driver.
 
 ## Install on the lab computer
 
@@ -91,17 +91,32 @@ BenchTrace talks only to the Mark-10 devices that have been given a role, and te
 1. Stop any recording. Disconnect the gauge in use, connect the other one and switch it on. Connect one gauge at a time.
 2. Leave the new gauge on its measurement screen in real-time mode with signed output, with its baud rate at 115,200.
 3. A gauge that BenchTrace has used before is recognised by itself. The plate turns to **READY** and the band shows the gauge's model.
-4. For a gauge it has not seen, a yellow bar reads "New Mark-10 device, serial …. Is it a force gauge?" Check that number against the serial number on the gauge's label, select **Use as the force gauge** and confirm. BenchTrace then asks the gauge for its model and serial number and remembers them.
+4. For a gauge it has not seen, a yellow bar reads "New Mark-10 device, serial …. Is it a force gauge?" Check that number against the serial number on the gauge's label, select **Use as the force gauge** and confirm. A Series 5 gauge then reports its model and serial number, and BenchTrace remembers them.
 
 Each run's files, workbook and report name the gauge the run was recorded with.
+
+### Series 4 gauges (M4)
+
+A Series 4 gauge understands one request from a computer: send the reading on the display. It cannot report its model, list its settings or send readings by itself. BenchTrace therefore works with it differently:
+
+- **You enter the model once.** After Use as the force gauge, a bar reads "The gauge with serial … cannot report its model." Select **Enter the model** and type what is on the label, for example `M4-012`. Tools, Instruments has a Model button to change it. The serial number in the run's files is the one Windows reports for the gauge's USB connection.
+- **Set the gauge yourself, because BenchTrace cannot check it.** On the gauge:
+  - real-time mode (RT), not a peak mode, or every reading will be the peak;
+  - Serial/USB Settings: USB selected, baud rate 115,200;
+  - Data Format: Numeric + Units, with Invert Polarity and Omit Polarity off.
+- **Readings come one request at a time.** That is slower than the 250 readings per second a Series 5 sends. The side panel shows the rate while recording. A silence of more than 250 ms counts as a gap, where a Series 5 run counts 50 ms.
+- **Review the first-drop settings.** The mean window and the hold count in Test, Test setup are counted in readings, so at a lower rate they span a longer time. The starting limits (minimum load 1 N, drop 0.3 N) were chosen with the M5-50: with a small gauge such as the M4-012, whose capacity is 0.5 N, no first drop can be found until they are lowered.
+- **Push and pull by hand before trusting a run.** Compression should read positive and tension negative, and the number should follow the load. That is the only check there is on the gauge's mode and polarity.
+
+Series 4 support was written from Mark-10's manual and tested on a simulated gauge. It has not yet been tried on a real one.
 
 **Tools, Instruments** lists every Mark-10 device and its role. Use it to answer the question after the bar was closed, to take a gauge off the list, or to set the control panel after a stand has been replaced. Each Windows account keeps its own list, so each account answers the question once for a new gauge.
 
 Things to know when the other gauge has a different capacity:
 
-- The screen shows force in newtons to two decimal places whatever the gauge. The run's raw log keeps every reading as the gauge sent it, in the gauge's own unit.
+- The screen shows force in newtons, with two to five decimal places depending on what the gauge's readings resolve. The run's raw log keeps every reading as the gauge sent it, in the gauge's own unit.
 - The first-drop limits in Test, Test setup are in newtons and were chosen with the M5-50. Review them for a gauge of another capacity.
-- Only the M5-50 has been connected so far. Another gauge has to answer the same queries (RM, RS, LIST, ?C and AOUT). If it does not, BenchTrace says so and stops using it.
+- A second Series 5 gauge was connected at the lab on 22 December 2026 and worked. A gauge has to answer either the Series 5 queries (RM, RS, LIST, ?C and AOUT) or the Series 4 reading request. If it does neither, BenchTrace says so and stops using it.
 - A gauge that BenchTrace has not used before must be quiet when it is connected. If its automatic output is on, BenchTrace does not use it, because it sends a device nothing before the device has named itself.
 
 ## Remove
@@ -115,7 +130,9 @@ Windows Settings, Apps, Installed apps, BenchTrace, Uninstall. Recordings and se
 | **NO GAUGE**, or Gauge or Travel stays on "Waiting for…" | Run the command in step 2. If the instrument is listed, select Help, Connection details in BenchTrace. Close MESUR gauge or any other program that uses the COM port: only one program can use a port. |
 | The gauge is listed by Windows but does not answer | On the gauge, open Serial/USB Settings and set Baud Rate to 115,200. Leave the gauge on its measurement screen. |
 | The instruments are connected and listed, and BenchTrace still shows **NO GAUGE** | A device has to be given its role once. Look for a yellow bar that asks about a new device, or select Tools, Instruments. If the bar says two force gauges are connected, disconnect one. |
-| "Serial … is no longer used as a gauge" | The device was given the gauge role and did not name itself in three tries. The bar gives the reason. No answer: set the gauge's baud rate to 115,200 and leave it on its measurement screen. Sending data before it had named itself: its automatic output is on, and it has to be stopped first. Then select Use as the force gauge again. If the bar has gone, Tools, Instruments lists the device. |
+| "Serial … gave no answer and is no longer used", or "… is no longer used as a gauge" | The device was given the gauge role and did not answer in three tries. The bar gives the reason. No answer: on the gauge, under Serial/USB Settings, select USB and set the baud rate to 115,200, and leave the gauge on its measurement screen. Sending data before it had named itself: its automatic output is on, and it has to be stopped first. Then select Use as the force gauge again. If the bar has gone, Tools, Instruments lists the device. |
+| Help, Connection details reads "The gauge sends readings without a unit" | A Series 4 gauge has Data Format set to Numeric Only. Set it to Numeric + Units. |
+| A Series 4 run shows a flat line or only rising values | The gauge is in a peak mode. Put it in real-time mode (RT) and record again. |
 | Help, Connection details reads "Unexpected gauge identity" | A gauge that BenchTrace knows answered with another model or serial number. In Tools, Instruments select it, choose Do not use, then Use as the force gauge, so that it is read again. |
 | No update is offered although a newer version exists | Select Help, Check for updates. The status bar says whether this is the newest version or why the repository could not be reached. Check that Help, Look for updates when BenchTrace starts is ticked. |
 | "The update was not installed" | The bar gives the reason. The usual ones are no connection to GitHub, or security software holding the downloaded file. The version in use is unchanged. Try again later, or use the line in step 3 of Install. |
@@ -219,12 +236,12 @@ The commands, the source files and the test records are described in [Build note
 
 ## What has been tested
 
-- 115 checks on simulated instruments, including a complete run from the real window, a fault raised in the window during a recording, a change of gauge, and an update offered and installed from the window with a stand-in for the network.
+- 124 checks on simulated instruments, including a complete run from the real window, a fault raised in the window during a recording, a change of gauge, a run from a simulated Series 4 gauge, and an update offered and installed from the window with a stand-in for the network.
 - A live check of version 3.0.0 on the gauge and the control panel on 18 December 2026, with the instruments idle: 256 force readings per second with no gaps, travel aligned to every force reading, all files written.
 
 - After 3.2.0 was published on 22 December 2026, a copy built to believe it was an older version updated itself from this repository on the development computer, from the bar and with `--update`. The install line above was run over 3.1.0, with BenchTrace open, and with nothing installed.
 
-Versions 3.1.0 and 3.2.0 have passed the simulated checks and have not yet been run on the instruments, and no gauge other than the M5-50 has been connected.
+Versions 3.1.0 and later have passed the simulated checks. On the lab computer, 3.2.0 was used with the M5-50 and with a second Series 5 gauge on 22 December 2026. No Series 4 gauge has been read yet: 3.2.0 did not recognise an M4-012, which is what 3.3.0 is for.
 
 Not yet tested: pulling a USB cable during a run, a recording of an hour or more, and the accuracy of travel and its timing while the crosshead moves. The first drop is a candidate for review, and its limits have not been checked against any material. The full list is in the build notes.
 

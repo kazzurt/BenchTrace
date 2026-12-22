@@ -1,5 +1,70 @@
 # BenchTrace build and verification
 
+## Version 3.3, December 22, 2026 (Claude)
+
+Version 3.3 reads Mark-10 Series 4 gauges as well as Series 5.
+
+On 22 December 2026 the lab computer was brought to 3.2.0 with the install line. Kurt reported that a second Series 5 gauge then worked when plugged in, which is the first time a gauge other than the M5-50 was used, and that an M4-012 was not recognised. The lab also has gauges he gave as M4-050 and M4-420. He asked for the M4 series to be recognised.
+
+Published on 22 December 2026 with the tag `v3.3.0`. This is the first version the lab computer receives through the update bar.
+
+### Why 3.2 refused the M4
+
+The Series 4 user's guide, section 9.1.3, lists four commands: `?` (request the displayed reading), `MEM`, `STA` and `CLRMEM`. Anything else is answered with the error code `*10`. A Series 4 gauge therefore cannot answer `RM` or `RS` (model and serial number), `LIST` (settings) or `AOUT` (automatic output), and 3.2 asked for all four. The answer to `?` is the value, a space and the unit when the gauge's Data Format is Numeric + Units. Invert Polarity and Omit Polarity change the sign and cannot be read back. `?` returns what the display shows, so in a peak mode it returns the peak. The manuals were read from Mark-10's site on 22 December 2026: `manualSeries4.pdf` and `manualSeries5.pdf` under `mark-10.com/downloads/product-downloads/`.
+
+### What changed from 3.2
+
+- **A gauge that cannot name itself is taken as one read by request.** A device given the gauge role is asked `RM` as before. Only `RM` decides what it is, and only twice over: `RM` refused or unanswered, the reading request answered, and `RM` refused or unanswered again (`Devices.Names`). One slow or garbled answer therefore does not turn a Series 5 gauge into something else, and a failure of `RS` is an ordinary failed try. Such a device is kept as `Basic` in the roster, with the serial number from its USB identity. It is saved in `settings.txt` with `|query` at the end of its `ForceGauge` line.
+- **The user enters the model.** A bar asks for it once, through `ModelForm`, and Tools, Instruments has a Model button. The dialog lists what has to be set on the gauge, because BenchTrace cannot read it: real-time mode, USB selected, Numeric + Units, Invert Polarity and Omit Polarity off.
+- **Recording by request.** `Devices.Poll` writes `?`, reads one line and repeats as fast as the gauge answers. Each reading is timed at the middle of its request, as the travel readings are. A request is only sent into a silent line: before the first one, after anything unreadable, and whenever the gauge has sent something by itself, the line is left to fall silent first (`Settle`). After a request that got no answer in 400 ms, a late answer is waited for and dropped, so that it cannot be taken for the next request's. An answer is kept only if it is a value with the run's unit and the gauge's usual number of decimals. Anything else, such as the tail of a cut line or an error code, is left out and counted in the run note. Twenty of those in a row, or a second and a half without a reading, end the run with a message, and so does a reading in another unit. There is no stream to start, stop or restore. `Instruments.txt` records `Protocol=polled`, and the Setup line says that mode, filters and polarity are as set on the gauge.
+- **Gaps.** A run read by request counts a silence of more than 250 ms as a gap, where a stream run counts 50 ms. The limit goes with the run: it is used while recording, when the run is loaded again and when it is worked out again, and the screen, the report, the workbook and `Analysis.txt` name the limit they used.
+- **Decimals.** Force was shown to two decimals. It is now shown to between two and five, from what the gauge's own readings resolve: `Format.Digits`. An M4-012 reading of `0.2534 N` is shown to four. This covers the large readout, the results table, the pointer read-out on the plot, the report and the number format of the force cells in the workbook. Files were already written with full precision.
+- **Messages.** A device that gives no answer is now told to check that USB is selected as well as the baud rate. A Series 4 gauge set to Numeric Only is refused with the setting to change.
+- **Nothing changes for a Series 5 gauge:** the same commands in the same order, the same checks and the same stream.
+
+### Evidence
+
+The record of the build is [BenchTrace 3.3 build and test record.txt](<Verification/BenchTrace 3.3 build and test record.txt>). All 124 checks ran on simulated instruments: the 115 of version 3.2 and nine new ones.
+
+- A simulated Series 4 gauge, which answers `?` and refuses everything else with `*10`, is listed, given the role, and taken as a gauge read by request. It was asked `RM` exactly twice and after that only `?`. A second one that ignores `RM` instead of refusing it is recognised the same way.
+- A simulated Series 5 gauge that answers `RM` and refuses `RS` is never taken for a Series 4. It loses the role after three tries, having been sent only `RM` and `RS`.
+- A run from the Series 4 gauge was recorded at the simulated gauge's pace with no gaps counted, carries the model the user entered and the USB serial number, records `Protocol=polled`, names 250 ms in `Analysis.txt`, and loads again with the same count and no gaps.
+- Three answers that arrived without their beginning, `34 N` in place of `0.2534 N`, were left out and counted in the run note. Two answers that arrived after their request had timed out, and a reading sent from the DATA key, were dropped as well. None became a reading.
+- A gauge that stops answering ends the run with a message and the readings so far.
+- It is kept in the settings file with its model. Readings without a unit are refused and the message names the setting.
+- In the real window: the model is asked for, the band names the gauge once it is entered, and the question comes back when the gauge is taken off the list and added again.
+- Readings 70 ms apart are 39 gaps in a stream run and one in a run read by request, also after the run is worked out again.
+- The decimals follow the gauge's reading for newtons, millinewtons and pounds-force, and stay between two and five.
+- The window drawn for a small gauge shows four decimals in the readout and the results without overflowing: `Verification/BenchTrace 3.0 screens/Layout Series 4 gauge.png`.
+
+### Independent review
+
+An agent that did not write the change read it against seven rules: nothing changes for a Series 5 gauge BenchTrace knows; a Series 5 gauge can never be filed as a Series 4 by accident; the control panel is still sent only `x` and a device without a role nothing; a run read by request holds correct data; the gap limit is used consistently; the decimals stay in range and lose no precision; and no new exception or race. It confirmed five as written and found defects in two, fixed in this build:
+
+1. One bad answer could file a Series 5 gauge as a Series 4 for good: a refused `RS`, or a single garbled `RM`. Only `RM`, refused or unanswered twice, now decides.
+2. Reading by request could take the tail of a cut line, or a late answer, for a reading. Requests now go only into a silent line, and an answer has to have the gauge's usual number of decimals.
+3. The workbook still showed force to two decimals. Its force cells now follow the gauge.
+4. The model was not asked for again after a gauge was taken off the list and added back. It is now.
+5. Blank answers could keep a run alive without readings, and an answer without a unit was accepted in the middle of a run. Both now count as unreadable.
+
+The reviewer then read the fixes and confirmed them, with one path left open: an answer that arrives just after its request has timed out could be taken for the next request's. That was closed afterwards, with the workbook's moving mean given the same decimals as the force, and both were tested by the suite but not reviewed again.
+
+One point it raised is a limit, not a fix: a stand's control panel that someone confirmed as a force gauge by mistake is now also sent `?`, and if it passes the gauge's readings on, it could be kept as a gauge read by request. The confirmation names the serial number and says it must not be the control panel.
+
+### Not yet verified in 3.3
+
+- **No Series 4 gauge has been connected to this version.** The simulated gauge was built from the manual. What the code assumes and cannot know:
+  - that the gauge answers `RM` with `*10`, or not at all, and does not answer with something else;
+  - that Windows lists it under the same USB identity as the Series 5 gauges, so that the yellow bar appears at all. This is likely: Mark-10's USB driver 6.6.1.0 on the development PC names one identity, `VID_10C4&PID_83AA`, for every "Mark-10 USB Device";
+  - that the serial number in its USB identity is the one on its label;
+  - how many readings per second it gives when asked as fast as it answers. Mark-10's site says 25 to 50 per second is typical with their own software.
+- **Settings BenchTrace cannot check on a Series 4:** a peak mode, inverted or omitted polarity, and the filters. A wrong one gives wrong data without a message. Pushing and pulling by hand before a run is the check.
+- **How fresh a Series 4 reading is.** `?` returns the value on the display. If the display is refreshed less often than the gauge is asked, readings repeat, their times are late by up to one refresh, and a short peak can be missed.
+- **What the gauge's keys do during a run:** DATA, UNITS, ZERO and MENU. A unit change ends the run with a message. A reading sent from the DATA key between two requests is dropped; one that arrives while an answer is awaited is taken as that answer, which puts a real reading about one request early. The rest was not tried.
+- **Whether a Series 4 gauge always sends the same number of decimals.** The manual says the number depends on capacity and resolution. If a gauge changed it within a run, those readings would be left out and reported.
+- **The first-drop rule on a slow run.** Its mean window and hold count are in readings, and its limits in newtons were chosen with the M5-50.
+- Everything listed as not yet verified for earlier versions below.
+
 ## Version 3.2, December 22, 2026 (Claude)
 
 Version 3.2 makes BenchTrace update itself, and makes it one program file with no separate Setup.

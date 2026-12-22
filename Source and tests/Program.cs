@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly:AssemblyTitle("BenchTrace")]
 [assembly:AssemblyDescription("Mark-10 force and crosshead travel recorder")]
 [assembly:AssemblyProduct("BenchTrace")]
-[assembly:AssemblyVersion("3.2.0.0")]
-[assembly:AssemblyFileVersion("3.2.0.0")]
+[assembly:AssemblyVersion("3.3.0.0")]
+[assembly:AssemblyFileVersion("3.3.0.0")]
 
 namespace BenchTrace {
     // What outlives a window. The instruments and the recording belong to the session,
@@ -83,7 +83,7 @@ namespace BenchTrace {
             csvItem,workbookItem,reportItem,recoverItem,instrumentsItem,updateItem,lookItem,installItem;
         bool offered,restarting;
         int tidy;
-        readonly HashSet<string> asked=new HashSet<string>();
+        readonly HashSet<string> asked=new HashSet<string>(),named=new HashSet<string>();
         string awaited="";                        // a device just given the gauge role, until it has named itself
         bool toldTwo;
         int rosterVersion;
@@ -424,7 +424,8 @@ namespace BenchTrace {
             }
             data.Gauge=device.Gauge.Display;data.GaugeOk=device.Gauge.Healthy;
             // With gauges that can be changed, the band says which one is answering.
-            if(data.GaugeOk){GaugeId answering=device.Using;if(answering!=null)data.Gauge=answering.Model+" · "+data.Gauge;}
+            if(data.GaugeOk){GaugeId answering=device.Using;if(answering!=null&&answering.Model!="")data.Gauge=answering.Model+" · "+data.Gauge;}
+            data.LiveDigits=device.LiveDigits;
             data.Panel=device.Panel.Display;data.PanelOk=device.Panel.Healthy;
             lock(device.Gauge)data.GaugeNow=device.Gauge.Healthy?device.Gauge.Last:double.NaN;
             lock(device.Panel)data.PanelNow=device.Panel.Healthy?device.Panel.Last:double.NaN;
@@ -712,7 +713,19 @@ namespace BenchTrace {
             if(awaited!="") {
                 GaugeId g=device.Known.Gauge(awaited);
                 if(g==null||two){if(two)device.Status="";awaited="";}
-                else if(g.Proven){device.Status="The force gauge is now "+g.Name+".";awaited="";dirty=true;}
+                else if(g.Proven){device.Status=g.Model!=""?"The force gauge is now "+g.Name+".":"";awaited="";dirty=true;}
+            }
+            // A gauge that cannot report its model is named by the user, once. If it is taken off
+            // the list and added again, the question is asked again.
+            named.RemoveWhere(u=>!Unnamed(u));
+            bool gone=false;
+            foreach(Notice n in notices.ToArray())if(n.Key.StartsWith("name:")&&!Unnamed(n.Key.Substring(5))){notices.Remove(n);gone=true;}
+            if(gone)dirty=true;
+            foreach(GaugeId g in device.Known.Gauges()) {
+                if(!g.Basic||g.Model!=""||!named.Add(g.Usb))continue;
+                string id=g.Usb;
+                Push(new Notice{Key="name:"+id,Text="The gauge with serial "+id+" cannot report its model. Enter it, so that runs name the gauge.",A="Enter the model",NeedsIdle=true,
+                    OnA=delegate{NameGauge(id);}});
             }
             string note;
             while((note=device.TakeNote())!=null)Push(new Notice{Text=note,A="Instruments…",OnA=Instruments,NeedsIdle=true});
@@ -726,6 +739,16 @@ namespace BenchTrace {
                     A="Use as the force gauge",B="Not a gauge",NeedsIdle=true,
                     OnA=delegate{UseAsGauge(id);},OnB=delegate{device.Known.Set(id,Role.NotUsed);}});
             }
+        }
+        bool Unnamed(string usb){GaugeId g=device.Known.Gauge(usb);return g!=null&&g.Basic&&g.Model=="";}
+        void NameGauge(string usb) {
+            GaugeId g=device.Known.Gauge(usb);
+            if(g==null||!g.Basic)return;
+            string typed=ModelForm.Ask(this,usb,g.Model);
+            // Backed out: ask again at the next look, so the question is not lost.
+            if(typed==null){named.Remove(usb);return;}
+            device.Known.Name(usb,typed);
+            device.Status="The force gauge is now "+typed+" "+g.Serial+".";
         }
         void UseAsGauge(string usb) {
             // Declined: ask again at the next look, so the question is not lost.

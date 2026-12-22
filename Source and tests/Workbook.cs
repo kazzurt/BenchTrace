@@ -22,7 +22,12 @@ namespace BenchTrace {
         const string Locked="The workbook is open in another program.";
         const string PlotSheet="'Plot data'!";
         // Cell styles: their order in cellXfs below.
-        const int Plain=0,Header=1,Title=2,Label=3,Value=4,Wrap=5,Note=6,Whole=7,Seconds=8,Newtons=9,Millimetres=10,Millis=11,ValueFixed=12;
+        const int Plain=0,Header=1,Title=2,Label=3,Value=4,Wrap=5,Note=6,Whole=7,Seconds=8,Newtons=9,Millimetres=10,Millis=11,ValueFixed=12,FiveDecimals=13;
+        // The style force is written with in the workbook being made: as many decimals as the gauge resolves.
+        [ThreadStatic] static int newtons;
+        static int ForceStyle(int digits){return digits>=5?FiveDecimals:digits==4?Seconds:digits==3?Millimetres:Newtons;}
+        // The moving mean is a force too. It had three decimals, and gets more only when the gauge resolves more.
+        static int MeanStyle {get{return newtons==Seconds||newtons==FiveDecimals?newtons:Millimetres;}}
         const string ForceColour="1F5FBF",EventColour="8E2A8B",GridColour="D9D9D9";
         static readonly UTF8Encoding Utf8=new UTF8Encoding(false);
 
@@ -90,6 +95,7 @@ namespace BenchTrace {
             Entry(zip,"xl/_rels/workbook.xml.rels",rels.ToString());
             Entry(zip,"xl/styles.xml",Styles);
 
+            newtons=ForceStyle(r.Digits);
             Summary(zip,r,charts);
             Entry(zip,"xl/worksheets/_rels/sheet1.xml.rels",Decl+"<Relationships xmlns=\""+PackageRels+"\">"+
                 "<Relationship Id=\"rId1\" Type=\""+RelNs+"/drawing\" Target=\"../drawings/drawing1.xml\"/></Relationships>");
@@ -156,7 +162,7 @@ namespace BenchTrace {
             return b.Append("</workbook>").ToString();
         }
         const string Styles=Decl+"<styleSheet xmlns=\""+MainNs+"\">"+
-            "<numFmts count=\"3\"><numFmt numFmtId=\"164\" formatCode=\"0.0000\"/><numFmt numFmtId=\"165\" formatCode=\"0.000\"/><numFmt numFmtId=\"166\" formatCode=\"0.0\"/></numFmts>"+
+            "<numFmts count=\"4\"><numFmt numFmtId=\"164\" formatCode=\"0.0000\"/><numFmt numFmtId=\"165\" formatCode=\"0.000\"/><numFmt numFmtId=\"166\" formatCode=\"0.0\"/><numFmt numFmtId=\"167\" formatCode=\"0.00000\"/></numFmts>"+
             "<fonts count=\"4\">"+
             "<font><sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/><scheme val=\"minor\"/></font>"+
             "<font><b/><sz val=\"11\"/><color theme=\"1\"/><name val=\"Calibri\"/><family val=\"2\"/><scheme val=\"minor\"/></font>"+
@@ -167,7 +173,7 @@ namespace BenchTrace {
             "<borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border>"+
             "<border><left/><right/><top/><bottom style=\"thin\"><color rgb=\"FFA6A6A6\"/></bottom><diagonal/></border></borders>"+
             "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"+
-            "<cellXfs count=\"13\">"+
+            "<cellXfs count=\"14\">"+
             "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"+
             "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\"/>"+
             "<xf numFmtId=\"0\" fontId=\"2\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>"+
@@ -181,6 +187,7 @@ namespace BenchTrace {
             "<xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"+
             "<xf numFmtId=\"166\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"+
             "<xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"left\" vertical=\"top\"/></xf>"+
+            "<xf numFmtId=\"167\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"+
             "</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>";
 
         // Sheet 1: test details, the results table, the sign note and the charts.
@@ -202,7 +209,7 @@ namespace BenchTrace {
             add("Force readings",r.Count,Value);
             add("Travel replies",r.Positions.Count,Value);
             add("Duration (s)",r.End,ValueFixed);
-            add("Force gaps over 50 ms",s.Gaps,Value);
+            add("Force gaps over "+(int)Math.Round(r.GapLimit*1000)+" ms",s.Gaps,Value);
             add("Measured origin (mm)",double.IsNaN(r.Baseline)?null:(object)r.Baseline,ValueFixed);
             add("Crosshead speed (mm/min)",o.Speed==0?(object)"off":o.Speed,Value);
             add("Motion starts at (s)",o.Delay,Value);
@@ -239,7 +246,7 @@ namespace BenchTrace {
             w.Row(row,0);w.Text(0,name,Label);
             if(i<0){w.Text(1,"not detected",Plain);return;}
             Point p=r.Force[i];
-            w.Num(1,p.Y,Newtons);w.Num(2,p.Mean,Millimetres);
+            w.Num(1,p.Y,newtons);w.Num(2,p.Mean,MeanStyle);
             w.Num(3,r.At(p.T).Mm-r.Baseline,Millimetres);w.Num(4,r.Opt.Estimate(p.T),Millimetres);
             w.Num(5,p.T,Seconds);w.Int(6,i+1,Whole);w.Text(7,Format.Stamp(p.UTC),Plain);
         }
@@ -261,12 +268,12 @@ namespace BenchTrace {
                     w.Row(k+3,0);
                     if(k<line.Count) {
                         Vertex v=line[k];
-                        w.Num(0,v.T,Seconds);w.Num(1,v.Y,Newtons);w.Num(2,v.Relative,Millimetres);w.Num(3,v.Calc,Millimetres);
+                        w.Num(0,v.T,Seconds);w.Num(1,v.Y,newtons);w.Num(2,v.Relative,Millimetres);w.Num(3,v.Calc,Millimetres);
                     }
                     if(k<events.Count) {
                         Vertex v=events[k].At;
                         w.Text(5,events[k].Name,Plain);
-                        w.Num(6,v.T,Seconds);w.Num(7,v.Y,Newtons);w.Num(8,v.Relative,Millimetres);w.Num(9,v.Calc,Millimetres);
+                        w.Num(6,v.T,Seconds);w.Num(7,v.Y,newtons);w.Num(8,v.Relative,Millimetres);w.Num(9,v.Calc,Millimetres);
                     }
                 }
                 w.End("</sheetData>","A1:J"+(rows+2),"");
@@ -304,8 +311,9 @@ namespace BenchTrace {
             switch(f) {
                 case Field.Index:return Whole;
                 case Field.Seconds:case Field.TravelTime:return Seconds;
-                case Field.Force:case Field.Compression:case Field.Tension:return Newtons;
-                case Field.Average:case Field.Position:case Field.Delta:case Field.Calculated:return Millimetres;
+                case Field.Force:case Field.Compression:case Field.Tension:return newtons;
+                case Field.Average:return MeanStyle;
+                case Field.Position:case Field.Delta:case Field.Calculated:return Millimetres;
                 case Field.Rtt:return Millis;
             }
             return Plain;

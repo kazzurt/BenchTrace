@@ -9,14 +9,25 @@ using System.Windows.Forms;
 namespace BenchTrace {
     // Test-only ports. These types are excluded from the desktop executable.
     sealed class VirtualRig {
-        // One simulated Mark-10 USB device. Kind 0 is a gauge and 1 a stand's control panel. The
-        // others are neither and take whatever is written to them: 2 answers every command with
-        // a line that is no model, and 3 sends force readings without being asked.
+        // One simulated Mark-10 USB device. Kind 0 is a Series 5 gauge and 1 a stand's control
+        // panel. 2 and 3 are neither and take whatever is written to them: 2 answers every command
+        // with a line that is no model, and 3 sends force readings without being asked. 4 is a
+        // Series 4 gauge: it answers the reading request and refuses everything else with *10.
         public sealed class Unit {
             public string Usb="",Port="",Model="",Serial="";
             public int Kind,Writes;
-            public volatile bool Plugged;
-            public volatile string Sent="",Last="";
+            public volatile bool Plugged,NoUnit;
+            public volatile string Sent="",Last="",Distinct="";
+            public volatile int Wait=60;      // milliseconds a Series 4 takes to answer
+            public int Names;                 // how often it was asked to name itself
+            public volatile bool Silent;      // a Series 4 that ignores a command it does not know instead of refusing it
+            public volatile bool Mute;        // it has stopped answering
+            public volatile bool RefuseRS;    // a Series 5 that answers RM and refuses RS
+            public volatile int Cut;          // this many of its next answers arrive without their beginning
+            public volatile int Late;         // this many of its next answers arrive only after the request has timed out
+            public volatile bool Data;        // its DATA key is pressed: it sends a reading nobody asked for
+            public volatile string Stray="";  // a line waiting to be read that answers no request
+            public double StrayAt;            // when that line arrives
         }
         public readonly List<Unit> Units=new List<Unit>();
         public Unit Add(string usb,int kind,string model="") {
@@ -59,15 +70,17 @@ namespace BenchTrace {
             bool streaming,pending;
             int n;
             public int ReadTimeout {get;set;}
-            public int BytesToRead{get{return panel?12:streaming?20:0;}}
+            public int BytesToRead{get{return panel?12:streaming?20:unit.Kind==4&&unit.Stray!=""&&Devices.Now>=unit.StrayAt?unit.Stray.Length:0;}}
             public string PortName{get{return unit.Port;}}
             bool echoed;
             public Emulation(VirtualRig r,Unit u){rig=r;unit=u;panel=u.Kind==1;streaming=(u.Kind==0 && rig.AutoOutput)||u.Kind==3;}
-            public void SkipPending(){}
+            public void SkipPending(){if(unit.Kind==4&&Devices.Now>=unit.StrayAt)unit.Stray="";}
             public void Dispose(){}
             public void Write(string cmd) {
                 Interlocked.Increment(ref unit.Writes);unit.Last=cmd;
+                if(cmd=="RM\r")Interlocked.Increment(ref unit.Names);
                 if(!panel&&unit.Sent.Length<400)unit.Sent+=cmd.Replace("\r","")+" ";
+                if(!panel&&!unit.Distinct.Contains("["+cmd.Replace("\r","")+"]"))unit.Distinct+="["+cmd.Replace("\r","")+"]";
                 if(panel&&cmd!="x"){rig.Unsafe=true;throw new Exception("Unapproved stand command");}
                 last=cmd;
                 if(panel){echoed=false;return;}
@@ -92,6 +105,26 @@ namespace BenchTrace {
                     if(!pending)throw new TimeoutException();
                     pending=false;return "0 02.859 in\r";
                 }
+                if(unit.Kind==4) {
+                    // A line that is on its way is what the next read gets, whatever was asked.
+                    if(unit.Stray!="") {
+                        while(Devices.Now<unit.StrayAt)Thread.Sleep(5);
+                        string stray=unit.Stray;unit.Stray="";pending=false;
+                        return stray+"\r";
+                    }
+                    if(!pending||unit.Mute)throw new TimeoutException();
+                    pending=false;
+                    if(last!="?\r"){if(unit.Silent)throw new TimeoutException();return "*10\r";}
+                    Thread.Sleep(unit.Wait);
+                    // An answer that comes too late: the request times out, and the answer arrives 60 ms after that.
+                    if(unit.Late>0){unit.Late--;unit.StrayAt=Devices.Now+.06;unit.Stray="9.9999 N";throw new TimeoutException();}
+                    // A reading sent from the DATA key lands in the buffer once the line is idle.
+                    if(unit.Data){unit.Data=false;unit.StrayAt=0;unit.Stray="8.8888 N";}
+                    string full=Format.N(.2534+.0001*(++n%50),"0.0000")+(unit.NoUnit?"":" N");
+                    // The tail of a line whose beginning was lost: "34 N" in place of "0.2534 N".
+                    if(unit.Cut>0){unit.Cut--;return full.Substring(4)+"\r";}
+                    return full+"\r";
+                }
                 if(streaming) {
                     Thread.Sleep(4);
                     if(!rig.Profile)return "1.30 N\r";
@@ -100,7 +133,7 @@ namespace BenchTrace {
                 }
                 switch(last){
                     case "RM\r":return "Model No: "+unit.Model+"\r";
-                    case "RS\r":return "Serial No: "+unit.Serial+"\r";
+                    case "RS\r":return unit.RefuseRS?"*10\r":"Serial No: "+unit.Serial+"\r";
                     case "LIST\r":return "V2.2.3;N;CUR;FLTC3;FLTP9;AOUT"+rig.Rate+";AOFF5;FULL;IPOL0;OPOL0;B3\r";
                     case "?C\r":return rig.Profile?"0.00 N\r":"1.30 N\r";
                 }
@@ -239,6 +272,138 @@ namespace BenchTrace {
                     throw new Exception("A device that was already sending was handled wrongly. Sent: "+talker.Sent+" Note: "+note);
                 Console.WriteLine("PASS  A device that answers with no model is sent the identity query three times and nothing else, one that is already sending is sent nothing, and both lose the role");
             } finally {d.Close();Until(()=>d.Closed,5000,"release");}
+        }
+        // A Series 4 gauge knows only the reading request. It is recognised by refusing RM twice
+        // and answering ? in between, read one request at a time, and named by the user.
+        public static void Series4(string dir) {
+            var rig=new VirtualRig{AutoOutput=false};
+            Unit stand=rig.Units[1],m4=rig.Add("4012345",4),quiet=rig.Add("4099999",4),five=rig.Add("5550009",0,"M5-200");
+            quiet.Silent=true;five.RefuseRS=true;
+            var known=new Roster();
+            var d=new Devices(dir,rig.List,rig.Connect,known);
+            Func<string,Run> record=delegate(string specimen) {
+                d.Begin(new Options(),new RunInfo{Specimen=specimen});
+                Until(()=>d.Active&&d.Current!=null&&d.Current.Count>25&&d.Current.Positions.Count>4,9000,"recording by request");
+                return d.Current;
+            };
+            try {
+                d.Monitor();
+                stand.Plugged=true;m4.Plugged=true;
+                Until(()=>d.Panel.Healthy&&d.Unassigned().Contains("4012345"),5500,"the Series 4 gauge is listed");
+                known.Set("4012345",Role.Gauge);
+                Until(()=>d.Gauge.Healthy&&d.Using!=null,6000,"the Series 4 gauge answers");
+                GaugeId g=known.Gauge("4012345");
+                if(!g.Basic||g.Model!=""||g.Serial!="4012345"||!m4.Sent.StartsWith("RM ? RM ? ")||d.LiveDigits!=4||!d.Gauge.Detail.Contains("read by request"))
+                    throw new Exception("The Series 4 gauge was not taken as one read by request: "+d.Gauge.Detail+" Sent: "+m4.Sent);
+                Console.WriteLine("PASS  A gauge that refuses twice to name itself and answers the reading request in between is taken as a Series 4 gauge");
+
+                known.Name("4012345","M4-012");
+                Run r=record("M4 01");
+                d.Stop=true;
+                Until(()=>!d.Active,4000,"the run on the Series 4 gauge stops");
+                string meta=File.ReadAllText(Path.Combine(r.Dir,"Instruments.txt")),analysis=File.ReadAllText(Path.Combine(r.Dir,"Analysis.txt"));
+                var replay=Files.Load(Path.Combine(r.Dir,"Raw force.csv"),r.Opt);
+                double rate=(r.Count-1)/r.End;
+                if(r.Note!=""||r.Model!="M4-012"||r.GaugeSerial!="4012345"||!r.Polled||r.Stats.Gaps!=0||r.Digits!=4||rate<8||rate>17||
+                    !meta.Contains("Model=M4-012")||!meta.Contains("Gauge=4012345")||!meta.Contains("Protocol=polled")||!analysis.Contains("Force gaps >250 ms: 0")||
+                    !replay.Polled||replay.Stats.Gaps!=0||replay.Count!=r.Count||replay.Digits!=4||replay.Model!="M4-012"||m4.Distinct!="[RM][?]"||m4.Names!=2||rig.Unsafe)
+                    throw new Exception("The run from the Series 4 gauge is wrong. "+r.Note+" gaps "+r.Stats.Gaps+", "+Format.F(rate,1)+" per second, sent "+m4.Distinct+", RM "+m4.Names+" times. "+meta);
+                Console.WriteLine("PASS  A Series 4 gauge is read one request at a time ("+Format.F(rate,0)+" readings per second here) with no gaps counted over 250 ms, its run carries the model the user entered, and it was asked to name itself twice and never again");
+
+                // Answers that arrive without their beginning, answers that arrive after their request
+                // has timed out, and a reading sent from the DATA key must not become readings. The
+                // late and unasked ones carry 9.9999 N and 8.8888 N, which no proper answer does.
+                r=record("M4 02");
+                m4.Cut=3;
+                int had=r.Count;
+                Until(()=>m4.Cut==0&&r.Count>had+10,6000,"readings after the cut answers");
+                m4.Late=2;had=r.Count;
+                Until(()=>m4.Late==0&&r.Count>had+10,8000,"readings after the late answers");
+                m4.Data=true;had=r.Count;
+                Until(()=>!m4.Data&&r.Count>had+10,6000,"readings after the DATA key");
+                d.Stop=true;
+                Until(()=>!d.Active,4000,"the second run stops");
+                double top=0;foreach(Point pt in r.Force)top=Math.Max(top,Math.Abs(pt.Y));
+                if(top>1||!r.Note.Contains("3 unreadable answers were left out")||m4.Stray!="")throw new Exception("An answer that belonged to no request became a reading: largest "+Format.F(top,4)+" N. "+r.Note);
+                Console.WriteLine("PASS  An answer without its beginning, an answer that arrives after its request timed out, and a reading sent from the DATA key are all left out, not recorded as a force");
+
+                // A gauge that stops answering ends the run with what it had, and says so.
+                r=record("M4 03");
+                m4.Mute=true;
+                Until(()=>!d.Active,8000,"the run ends when the gauge stops answering");
+                if(!r.Note.Contains("stopped answering")||r.Count<25||!File.Exists(Path.Combine(r.Dir,"Results.csv")))throw new Exception("A silent gauge was not reported: "+r.Note);
+                m4.Mute=false;
+                Until(()=>d.Gauge.Healthy,7000,"the gauge is used again");
+                m4.NoUnit=true;
+                Until(()=>!d.Gauge.Healthy&&d.Gauge.Detail.Contains("Numeric + Units"),8000,"readings without a unit are refused");
+                m4.NoUnit=false;
+                Until(()=>d.Gauge.Healthy,7000,"the gauge is used again");
+                if(known.Of("4012345")!=Role.Gauge||!known.Gauge("4012345").Basic)throw new Exception("A known Series 4 gauge lost its role");
+                Console.WriteLine("PASS  A Series 4 gauge that stops answering ends the run with a message and the readings so far, and readings without a unit are refused with the setting to change");
+
+                // A Series 4 that ignores RM instead of refusing it, and a Series 5 that refuses RS.
+                m4.Plugged=false;quiet.Plugged=true;
+                Until(()=>d.Unassigned().Contains("4099999"),7000,"the second Series 4 is listed");
+                known.Set("4099999",Role.Gauge);
+                Until(()=>d.Gauge.Healthy&&d.Gauge.MatchId=="4099999",9000,"the silent Series 4 answers");
+                if(!known.Gauge("4099999").Basic||!quiet.Sent.StartsWith("RM ? RM ? ")||quiet.Names!=2)throw new Exception("A Series 4 that ignores RM was not taken as one: "+quiet.Sent);
+                quiet.Plugged=false;five.Plugged=true;
+                Until(()=>d.Unassigned().Contains("5550009"),7000,"the Series 5 gauge is listed");
+                known.Set("5550009",Role.Gauge);
+                Until(()=>known.Of("5550009")==Role.None,15000,"a Series 5 that refuses RS loses the role");
+                if(five.Distinct!="[RM][RS]"||five.Names!=Roster.MaxTries||d.TakeNote()==null||rig.Unsafe)throw new Exception("A Series 5 that refused RS was handled wrongly: "+five.Distinct+", RM "+five.Names+" times");
+                Console.WriteLine("PASS  A Series 4 that ignores RM is recognised as well, and a Series 5 gauge whose RS fails is never taken for a Series 4: it loses the role after three tries");
+            } finally {d.Close();Until(()=>d.Closed,5000,"release");}
+        }
+        // A Series 4 gauge in the real window: the model is asked for, and asked for again when the gauge is added a second time.
+        public static void Series4Window(string folder,string data) {
+            var rig=new VirtualRig{AutoOutput=false};
+            Unit m4=rig.Add("4012345",4);
+            rig.Units[1].Plugged=true;m4.Plugged=true;
+            string file=Path.Combine(data,"settings.txt");
+            var settings=AppSettings.Load(file);
+            settings.DataFolder=data;
+            var device=new Devices(data,rig.List,rig.Connect,settings.Known);
+            var session=new Session(settings,device){Hidden=true};
+            Faults.Override=Path.Combine(data,"Fault log");
+            int step=0,asked=0;Exception failure=null;double deadline=Devices.Now+45,mark=0;
+            ThreadExceptionEventHandler onFault=delegate(object o,ThreadExceptionEventArgs e){if(failure==null)failure=e.Exception;Application.ExitThread();};
+            Application.ThreadException+=onFault;
+            var confirm=InstrumentsForm.Confirm;var model=ModelForm.Ask;
+            InstrumentsForm.Confirm=delegate(IWin32Window owner,string usb){return true;};
+            ModelForm.Ask=delegate(IWin32Window owner,string usb,string current){asked++;return usb=="4012345"?"M4-012":null;};
+            session.Tick=delegate(MainWindow w) {
+                if(failure!=null)return;
+                if(Devices.Now>deadline){failure=new Exception("The Series 4 window test timed out at step "+step+". "+device.Gauge.Detail+" | "+w.NoticeText);Application.ExitThread();return;}
+                switch(step) {
+                    case 0:
+                        if(!w.NoticeText.Contains("Is it a force gauge")||!device.Panel.Healthy)break;
+                        Client(w).Dispose();
+                        w.Act(ActionId.NoticeA);step=1;break;
+                    case 1:
+                        if(!w.NoticeText.Contains("cannot report its model")||!device.Gauge.Healthy)break;
+                        Save(Client(w),folder,"Window Series 4 model question");
+                        w.Act(ActionId.NoticeA);mark=Devices.Now;step=2;break;
+                    case 2:
+                        if(device.Using==null||device.Using.Model!="M4-012"||w.NoticeText!=""||Devices.Now-mark<1)break;
+                        Save(Client(w),folder,"Window Series 4 ready");
+                        // Taken off the list and added again: it has to be asked about again.
+                        device.Known.Set("4012345",Role.NotUsed);device.Known.Set("4012345",Role.Gauge);step=3;break;
+                    case 3:
+                        if(!w.NoticeText.Contains("cannot report its model"))break;
+                        step=4;w.Close();break;
+                }
+            };
+            int faults;
+            try {
+                device.Monitor();
+                faults=Program.Run(session);
+            } finally {InstrumentsForm.Confirm=confirm;ModelForm.Ask=model;Application.ThreadException-=onFault;session.Tick=null;Faults.Override="";}
+            if(failure!=null)throw new Exception("Series 4 window test failed at step "+step+": "+failure.Message,failure);
+            GaugeId saved=AppSettings.Load(file).Known.Gauge("4012345");
+            if(step!=4||faults!=0||asked!=1||saved==null||!saved.Basic||!device.Closed||rig.Unsafe)
+                throw new Exception("The Series 4 gauge was not set up from the window. Step "+step+", faults "+faults+", asked "+asked);
+            Console.WriteLine("PASS  The window asks for the model of a Series 4 gauge, names the gauge in the band once it is entered, keeps the gauge in the settings file, and asks again when the gauge is taken off the list and added back");
         }
         // The question about a new device, asked and answered in the real window.
         public static void NewGauge(string folder,string data) {
@@ -421,9 +586,11 @@ namespace BenchTrace {
             forms.Add("Dialog instruments",()=>{
                 var known=new Roster();
                 known.Set("5550001",Role.Gauge);known.Learn(new GaugeId{Usb="5550001",Model="M5-100",Serial="5550001"});
+                known.Set("4012345",Role.Gauge);known.LearnBasic("4012345");known.Name("4012345","M4-012");
                 var here=new Dictionary<string,string>{{Roster.FirstPanel,"COM12"},{"5550001","COM13"},{"6660003","COM14"}};
                 return new InstrumentsForm(known,()=>here);
             });
+            forms.Add("Dialog gauge model",()=>new ModelForm("4012345",""));
             forms.Add("Dialog about",()=>new AboutForm(AppSettings.DefaultFolder()));
             forms.Add("Dialog quick start",()=>new HelpForm());
             foreach(var item in forms) using(Form f=item.Value()) {

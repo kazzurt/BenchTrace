@@ -1,1 +1,1 @@
-From this version on, BenchTrace updates from inside the program.
+Reads Mark-10 Series 4 gauges (M4) as well as Series 5, and shows more decimals for small gauges.

@@ -1,3 +1,3 @@
-version=3.2.0
-sha256=7D69F496453F83A35475273F193F97DC0F5319939C72B1104485B8430213F0AD
-notes=From this version on, BenchTrace updates from inside the program.
+version=3.3.0
+sha256=0939AB2CDDA1F9C8203FF6B385105D931D45489144EB41AC8E3643C3FE36B3E6
+notes=Reads Mark-10 Series 4 gauges (M4) as well as Series 5, and shows more decimals for small gauges.
