@@ -222,6 +222,8 @@ The commands, the source files and the test records are described in [Build note
 - 115 checks on simulated instruments, including a complete run from the real window, a fault raised in the window during a recording, a change of gauge, and an update offered and installed from the window with a stand-in for the network.
 - A live check of version 3.0.0 on the gauge and the control panel on 18 December 2026, with the instruments idle: 256 force readings per second with no gaps, travel aligned to every force reading, all files written.
 
+- After 3.2.0 was published on 22 December 2026, a copy built to believe it was an older version updated itself from this repository on the development computer, from the bar and with `--update`. The install line above was run over 3.1.0, with BenchTrace open, and with nothing installed.
+
 Versions 3.1.0 and 3.2.0 have passed the simulated checks and have not yet been run on the instruments, and no gauge other than the M5-50 has been connected.
 
 Not yet tested: pulling a USB cable during a run, a recording of an hour or more, and the accuracy of travel and its timing while the crosshead moves. The first drop is a candidate for review, and its limits have not been checked against any material. The full list is in the build notes.

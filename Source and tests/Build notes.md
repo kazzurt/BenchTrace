@@ -32,6 +32,16 @@ The record of the build is [BenchTrace 3.2 build and test record.txt](<Verificat
 - With real programs on this PC: a copy started with `--updated` waited while the copy it replaces was open and showed its window 0.3 s after that copy closed. The published 3.1.0 was put in the program folder with the README's going-back line and its hash matched its record. `BenchTrace.exe --install` run from another folder replaced it with 3.2.0, identical to the build, and registered it with the entry reading 3.2.0 and both shortcuts. The installed copy's first window removed the earlier program. `--uninstall /quiet` removed everything. These ran in the agent's own session.
 - The updater's own download code fetched the published 3.1.0 program from the repository, and its hash matched the 3.1.0 record.
 
+### Checked after publishing, 22 December 2026
+
+These ran on the development PC, in the agent's own session, against the published repository.
+
+- GitHub served 3.2.0 at all three addresses about 100 seconds after the push: the list and the tagged program at once, the program on the main branch last.
+- `BenchChecks.exe --network` passed its three checks: the 3.1.0 program has the hash in its record, an address outside the repository is refused, and the list names 3.2.0 with a program of the listed hash.
+- **A real update without a window.** A copy built with `Build.ps1 -UpdateTrial`, which believes it is version 3.1.99, was run with `--update`. It replaced itself with the published 3.2.0, hash as in the build record, and kept itself beside it as `.old`. A second `--update` changed nothing.
+- **A real update from the window.** The trial copy was started with its window. It found 3.2.0 by itself and showed the bar with the release note. Update now was selected with a mouse message sent to the window. The new program's window was up 1.2 seconds later, the trial process had ended, the program file was the published 3.2.0, the running version read 3.2.0.0, one copy was running, and the new window had removed `.old`.
+- **The install line, taken from the published README.** Over 3.1.0 in the program folder, which is the lab computer's state after 22 December: it put 3.2.0 in place and started it, and the program registered itself with the entry 3.2.0 and both shortcuts. With BenchTrace open: it failed with "being used by another process", started no second copy and changed nothing. With nothing installed: it installed, started and registered 3.2.0. `--uninstall /quiet` removed everything each time.
+
 ### Independent review
 
 An agent that did not write the change read it against seven rules: nothing is downloaded or replaced without the user selecting it, and never during a recording; only the repository is asked and a tampered download never runs; a failed update leaves a working program under its normal name; the restart cannot leave two copies on the instruments or lose the run or the settings; a recording is never interrupted; no exception escapes; and nothing changes for someone who never updates. It confirmed the first, second, fifth and sixth as written. Its findings, all fixed in this build:
@@ -49,10 +59,9 @@ The reviewer then read the fixes and confirmed them, with three further points t
 
 ### Not yet verified in 3.2
 
-- **A real update over the network from one version to the next.** It needs a published version newer than the one running. It is tried with the trial copy once 3.2.0 is published.
-- **The install line on the lab computer**, and whether security software there leaves `BenchTrace.exe` alone. The programs are not code-signed. A program that downloads and replaces itself is something security software may object to.
+- **3.2.0 on the lab computer.** The install line ran there once before 3.2.0 was published and gave 3.1.0. Whether security software there leaves a program alone that replaces itself is not known until the first update from the bar, which will be the version after 3.2.0. The programs are not code-signed. A program that downloads and replaces itself is something security software may object to.
 - **What the hand-over cannot see.** It waits for the new program to become idle, which shows that it started, not that its window works. A new version that fails after that stays in place with the earlier program beside it as `.old` until the next start. A power cut between the two renames would leave no program under the normal name. The install line repairs both.
-- **Two paths were not exercised by hand:** the save question before an update when the save fails, for example with the workbook open in Excel, and a complete hand-over from the window of a real older version. The logic of both is covered by the checks above with stand-ins.
+- **One path was not exercised by hand:** the save question before an update when the save fails, for example with the workbook open in Excel. Its logic was read by the reviewer and is not reached by the simulated window, which skips the question.
 - **Trust.** The hash and the program come from the same repository. The check catches damage in transit, not a compromised GitHub account: whoever can push to the repository decides what an updating computer runs. Only signing with a key kept elsewhere would change that.
 - **Proxies.** Behind a proxy that asks for a sign-in, or one that blocks GitHub, no update is offered and Check for updates says why.
 - **Other Windows accounts.** Each account has its own copy. A 3.0 or 3.1 copy in another account needs the install line once.
