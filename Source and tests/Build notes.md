@@ -26,6 +26,10 @@ The record of the build is [BenchTrace 3.3.1 build and test record.txt](<Verific
 
 The agent that reviewed 3.3.0 read this change. It confirmed that a Series 5 gauge already in the settings cannot be reclassified, that one bad `LIST` answer cannot misfile a new Series 5 gauge, and that a named Series 4 gauge is sent only `RM`, `RS` and `?`. Two points were changed on its advice: the settings line is written so that 3.3.0 can still read it, and the identity questions are sent only into a silent line. Those two were tested by the suite and not reviewed again.
 
+### Checked after publishing, 22 December 2026
+
+On the development PC, in the agent's own session: the published 3.3.0 program, fetched from its tag with the hash in its record, was run with `--update`. It replaced itself with the published 3.3.1, the 3.3.1 program started, and its first window removed the earlier one. This is the update the lab computer makes from the bar.
+
 ### Not yet verified in 3.3.1
 
 - **The reading request on the real M4-012.** What is known from the lab is its answers to `RM`, `RS` and `LIST`. Its answer to `?`, and how many readings per second it gives, are still from the manual.
